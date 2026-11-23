@@ -1,5 +1,6 @@
 #include "cmsis_os2.h"
 #include "motor.h"
+#include "encoder.h"        /* Encoder_Update() */
 #include "freertos_os2.h"
 
 /* 采样周期：10 个 tick。
@@ -13,23 +14,20 @@ void StartTaskMtrGetSpd(void *argument)
 {
     (void)argument;
 
-    /* 进入循环前重新对齐计数快照。
-     * Motor_InitAll() 里记的 enc_last 到现在可能已经过了几百毫秒，
-     * 不重新对齐的话第一拍会算出一个大得离谱的差值。 */
-    for (uint8_t i = 0; i < MOTOR_NUM; i++) {
-        if (g_motor[i].enc_tim != NULL) {
-            g_motor[i].enc_last = (int16_t)__HAL_TIM_GET_COUNTER(g_motor[i].enc_tim);
-            g_motor[i].rpm      = 0.0f;
-        }
-    }
+    /* 进循环前先空转一拍：Encoder_Update() 会把当前 CNT 记成基准，
+     * 这一次的 delta 不参与计算，避免第一拍算出大得离谱的转速。 */
+    Encoder_Update();
 
     uint32_t wake = osKernelGetTickCount();
 
     for (;;) {
-        /* ---- 采样：每路有编码器的电机更新一次转速 ---- */
+        /* ---- 先读编码器，再算转速 ---- */
+        Encoder_Update();
+
         for (uint8_t i = 0; i < MOTOR_NUM; i++) {
             if (g_motor[i].enc_tim != NULL) {
-                Motor_UpdateRpm(&g_motor[i]);
+                Motor_UpdateRpm(&g_motor[i]);                 /* 先测速 */
+                Motor_SpeedLoop(&g_motor[i], MOTOR_ENC_DT);   /* 再闭环 */
             }
         }
 
@@ -51,16 +49,37 @@ void StartMtrTestTask(void *argument)
 
     /* Motor_InitAll() 已经在 main.c 的 osKernelStart() 之前调用过了。
        这里不要再调：它会重新把 duty/target 清零、重启 PWM，
-       还会重置 enc_last，让测速任务丢一拍。
+       打断测速任务已经攒下的节奏。
        只需要把驱动芯片打开就行。 */
     Motor_Enable(1);
 
-    Motor_SetTarget(&g_motor[0], 1000);
+    /* ---------- 开环测试 ----------
+     * 直接给占空比，不经过 Motor_SetTarget()/Motor_Update() 那一层斜坡。
+     * 目的：排除 PID 和斜率限制，单纯验证「驱动板 → 电机 → 编码器」这条链路。
+     *
+     * 节奏：停 1s → 20% 转 2s → 停 1s → 40% 转 2s → 停 1s，然后循环。
+     * 判断标准：40% 时的 rpm 应该大约是 20% 时的 2 倍（空载、开环近似线性）。
+     * 任务函数绝对不能 return，否则会进 prvTaskExitError 关中断死循环。 */
+    /* ---------- 闭环测试（速度环） ----------
+     * 这次不再直接给占空比，而是给「目标转速」，
+     * 由 StartTaskMtrGetSpd 里的 Motor_SpeedLoop() 每 10 ms 自己算占空比。
+     *
+     * 观察点：
+     *   150 rpm 时 duty 应该稳定在 190 左右；
+     *   300 rpm 时 duty 应该在 385 左右；
+     *   换挡后 0.5~1 秒内应该贴住目标，过冲不超过 10%。
+     * 如果转速爬不上去、duty 一直顶到 1000，说明电源带不动或 kp/ki 太小。 */
+    /* ---------- 恒定 300 rpm：专门用来做外力扰动实验 ----------
+     * 目标一直保持 300 rpm，你可以随时用手捏轮子、加配重、加摩擦，
+     * 观察 duty（占空比千分比）是否自动加大、松手后是否回稳。
+     *
+     * 判断标准：
+     *   稳态时 rpm 应该贴在 300 ± 2，duty 约 385；
+     *   施加阻力时 rpm 会掉，duty 立刻往上顶（这说明闭环在工作）；
+     *   阻力消失后 duty 回落，rpm 有过冲但 2~3 秒内收敛。 */
+    Motor_SetRpm(&g_motor[0], 300.0f);
 
-    /* 任务函数绝对不能返回。一旦 return，FreeRTOS 会进入
-       prvTaskExitError：关中断 + 死循环，整个系统直接停摆。 */
     for (;;) {
-        Motor_Update(&g_motor[0]);   /* 每 10 ms 朝 target 推进一步 */
-        osDelay(10);
+        osDelay(100);   /* 目标不变，PID 在测速任务里每 10 ms 跑一次 */
     }
 }
