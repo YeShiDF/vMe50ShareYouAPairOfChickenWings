@@ -1,0 +1,3 @@
+D:/STM32WorkSpace/vMe50ShareYouAPairOfChickenWings/C-rc-main/cmake-build-debug/CMakeFiles/C-rc-main.elf.dir
+D:/STM32WorkSpace/vMe50ShareYouAPairOfChickenWings/C-rc-main/cmake-build-debug/CMakeFiles/edit_cache.dir
+D:/STM32WorkSpace/vMe50ShareYouAPairOfChickenWings/C-rc-main/cmake-build-debug/CMakeFiles/rebuild_cache.dir
