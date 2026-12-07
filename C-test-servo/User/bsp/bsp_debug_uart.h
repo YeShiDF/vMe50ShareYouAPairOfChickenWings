@@ -19,4 +19,11 @@ extern UART_HandleTypeDef huart5;
   */
 void DebugUart_Init(void);
 
+/**
+  * @brief  从接收队列取一个字节（你自己在 while(1) 里调）。
+  * @param  b  取到的字节放这里
+  * @retval 1 = 取到，0 = 队列空
+  */
+uint8_t DebugUart_GetByte(uint8_t *b);
+
 #endif /* __BSP_DEBUG_UART_H */

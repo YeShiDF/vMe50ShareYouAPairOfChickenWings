@@ -11,8 +11,13 @@
   ******************************************************************************
   */
 #include "bsp_debug_uart.h"
+#include "cmsis_os.h"
 
 UART_HandleTypeDef huart5;
+
+/* FreeRTOS 队列：中断里 put，任务里 get，其余交给内核管 */
+static osMessageQueueId_t s_rxq;
+static uint8_t s_rx_byte;                 /* HAL 每次收 1 字节的落点 */
 
 void DebugUart_Init(void)
 {
@@ -53,4 +58,45 @@ void DebugUart_Init(void)
   /* 5. 接收中断：优先级 5（和 USART1 原来一样） */
   HAL_NVIC_SetPriority(UART5_IRQn, 5, 0);
   HAL_NVIC_EnableIRQ(UART5_IRQn);
+
+  /* 6. 建接收队列：16 个槽，每槽 1 字节 */
+  s_rxq = osMessageQueueNew(16U, sizeof(uint8_t), NULL);
+  if (s_rxq == NULL)
+  {
+    Error_Handler();
+  }
+
+  /* 7. 挂上第一字节的接收，从这以后由回调自己续 */
+  HAL_UART_Receive_IT(&huart5, &s_rx_byte, 1U);
+}
+
+/* 中断入口：startup 文件里它是 weak，这里定义就覆盖 */
+void UART5_IRQHandler(void)
+{
+  HAL_UART_IRQHandler(&huart5);
+}
+
+/* 收完 1 字节被 HAL 调用（HAL 库里是 __weak） */
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+  if (huart->Instance == UART5)
+  {
+    uint8_t b = s_rx_byte;
+
+    /* 中断上下文只能用带 FromISR 的版本；超时必须是 0 */
+    (void)osMessageQueuePut(s_rxq, &b, 0U, 0U);
+
+    HAL_UART_Receive_IT(&huart5, &s_rx_byte, 1U);   /* 必须重挂 */
+  }
+}
+
+/* 你调这个：取到一个返回 1，队列空返回 0 */
+uint8_t DebugUart_GetByte(uint8_t *b)
+{
+  if (b == NULL)
+  {
+    return 0U;
+  }
+
+  return (osMessageQueueGet(s_rxq, b, NULL, 0U) == osOK) ? 1U : 0U;
 }

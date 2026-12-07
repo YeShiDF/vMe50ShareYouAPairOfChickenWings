@@ -18,13 +18,14 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
-#include<stdio.h>
-#include"bsp_debug_uart.h"
+#include "cmsis_os.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include <stdio.h>
 #include "servo_app.h"
 #include "arm.h"
+#include "bsp_debug_uart.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -43,6 +44,13 @@
 UART_HandleTypeDef huart1;
 UART_HandleTypeDef huart3;
 
+/* Definitions for defaultTask */
+osThreadId_t defaultTaskHandle;
+const osThreadAttr_t defaultTask_attributes = {
+  .name = "defaultTask",
+  .stack_size = 128 * 4,
+  .priority = (osPriority_t) osPriorityNormal,
+};
 /* USER CODE BEGIN PV */
 /* USER CODE END PV */
 
@@ -51,6 +59,8 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_USART1_UART_Init(void);
 static void MX_USART3_UART_Init(void);
+void StartDefaultTask(void *argument);
+
 /* USER CODE BEGIN PFP */
 /* USER CODE END PFP */
 
@@ -80,11 +90,11 @@ static void dbg_str(const char *s)
   while (*s != '\0')
   {
     uint32_t t0 = HAL_GetTick();
-    while ((UART5->SR & USART_SR_TXE) == 0U)
+    while ((UART5->SR & USART_SR_TXE) == 0U)//SR状态寄存器，TXE发送寄存器
     {
       if ((HAL_GetTick() - t0) > 5U) { break; }
     }
-    UART5->DR = (uint8_t)(*s++);
+    UART5->DR = (uint8_t)(*s++);//数据寄存器，存入下一个字符
   }
 }
 
@@ -101,9 +111,6 @@ static void dbg_num(const char *tag, uint8_t v)
   dbg_str(b);
 }
 
-static uint8_t s_rx_byte;
-volatile uint8_t g_cmd = 0u;
-volatile uint8_t g_cmd_new = 0u;
 /* USER CODE END 0 */
 
 /**
@@ -114,7 +121,7 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-/* USER CODE END 1 */
+  /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
 
@@ -122,13 +129,13 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
-/* USER CODE END Init */
+  /* USER CODE END Init */
 
   /* Configure the system clock */
   SystemClock_Config();
 
   /* USER CODE BEGIN SysInit */
-/* USER CODE END SysInit */
+  /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
@@ -163,95 +170,52 @@ int main(void)
   }
 
 
-  HAL_UART_Receive_IT(&huart5,&s_rx_byte,1u);
-/* USER CODE END 2 */
+  /* USER CODE END 2 */
+
+  /* Init scheduler */
+  osKernelInitialize();
+
+  /* USER CODE BEGIN RTOS_MUTEX */
+  /* add mutexes, ... */
+  /* USER CODE END RTOS_MUTEX */
+
+  /* USER CODE BEGIN RTOS_SEMAPHORES */
+  /* add semaphores, ... */
+  /* USER CODE END RTOS_SEMAPHORES */
+
+  /* USER CODE BEGIN RTOS_TIMERS */
+  /* start timers, add new ones, ... */
+  /* USER CODE END RTOS_TIMERS */
+
+  /* USER CODE BEGIN RTOS_QUEUES */
+  /* add queues, ... */
+  /* USER CODE END RTOS_QUEUES */
+
+  /* Create the thread(s) */
+  /* creation of defaultTask */
+  defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
+
+  /* USER CODE BEGIN RTOS_THREADS */
+  /* add threads, ... */
+  /* USER CODE END RTOS_THREADS */
+
+  /* USER CODE BEGIN RTOS_EVENTS */
+  /* add events, ... */
+  /* USER CODE END RTOS_EVENTS */
+
+  /* Start scheduler */
+  osKernelStart();
+
+  /* We should never get here as control is now taken by the scheduler */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-  uint32_t tick = HAL_GetTick();           /* 定时基准，只在进入循环前取一次 */
-  uint32_t last = HAL_GetTick();           /* 10ms 节拍基准 */
-
   while (1)
   {
     /* USER CODE END WHILE */
-if (g_cmd_new) {
-  uint8_t c = g_cmd;
-  g_cmd_new = 0u;
-  printf("got %02X\r\n",c);
-  if ((c >= 0xF1u) && (c <= 0xF8u))
-  {
-    /* F1..F8：设置 1 号（底座）工作模式，5/6 = 360度定圈 正/反转 */
-    uint8_t m = (uint8_t)(c - 0xF0u);
-    (void)BusServo_SetMode(1u, m);
-    printf("ID1 mode = %u\r\n", (unsigned)m);
-  }
-  else if ((c >= 0xC1u) && (c <= 0xC4u))
-  {
-    /* C1..C4：读这一颗的实际位置（PRAD） */
-    uint8_t  sid = (uint8_t)(c - 0xC0u);
-    int16_t  pos = -1;
-    if (BusServo_ReadPwm(sid, &pos) == BUS_SERVO_OK)
-    {
-      printf("ID %u pos = %d\r\n", (unsigned)sid, (int)pos);
-    }
-    else
-    {
-      printf("ID %u read fail\r\n", (unsigned)sid);
-    }
-  }
-  else if ((c >= 0xD1u) && (c <= 0xD4u))
-  {
-    /* D1..D4：释放扭力，可以用手掰 */
-    uint8_t sid = (uint8_t)(c - 0xD0u);
-    (void)BusServo_Release(sid);
-    printf("ID %u released (手掰吧), then send E%u\r\n", (unsigned)sid, (unsigned)sid);
-  }
-  else if ((c >= 0xE1u) && (c <= 0xE4u))
-  {
-    /* E1..E4：恢复扭力，锁在当前角度 */
-    uint8_t sid = (uint8_t)(c - 0xE0u);
-    (void)BusServo_Restore(sid);
-    printf("ID %u restored\r\n", (unsigned)sid);
-  }
-  else if ((c >= 0xB1u) && (c <= 0xB4u))
-  {
-    uint8_t sid = (uint8_t)(c - 0xB0u);       /* B1..B4 = 单独扫一颗 */
-    printf("sweep %u: 1000 -> 2000 -> 1500\r\n", (unsigned)sid);
-    BusServo_SetPwm(sid, 1000u, 600u);
-    HAL_Delay(900);
-    BusServo_SetPwm(sid, 2000u, 600u);
-    HAL_Delay(900);
-    BusServo_SetPwm(sid, 1500u, 600u);
-    HAL_Delay(300);
-    printf("sweep %u done\r\n", (unsigned)sid);
-  }
-  else if ((c >= 0xA1u) && (c <= 0xA4u))
-  {
-    uint8_t new_id = (uint8_t)(c - 0xA0u);
-    printf("set id -> %u\r\n", (unsigned)new_id);
-    BusServo_SetId(0u, new_id);   /* 把 000 改成 new_id */
-  }
-  else
-  {
-    Arm_Cmd(c);                   /* 普通指令交给机械臂 */
-    printf("  B=%d S=%d E=%d G=%d\r\n",
-           (int)Arm_GetAngle(0U), (int)Arm_GetAngle(1U),
-           (int)Arm_GetAngle(2U), (int)Arm_GetAngle(3U));
-  }
-}
-    /* USER CODE BEGIN 3 */
-    if (HAL_GetTick() - last >= 10U)
-    {
-      last = HAL_GetTick();
-      ServoApp_Task();                     /* 角度斜坡 + 真正把帧发到总线 */
-      Arm_Task();                          /* 按住时的连发 */
-    }
 
-    if (HAL_GetTick() - tick >= 1000U)
-    {
-      tick = HAL_GetTick();
-      printf("alive %lu\r\n", (unsigned long)tick);
-    }
+    /* USER CODE BEGIN 3 */
+    /* 真正的工作循环在 StartDefaultTask（USER CODE 5），这里不会被执行 */
   }
   /* USER CODE END 3 */
 }
@@ -369,7 +333,7 @@ static void MX_USART3_UART_Init(void)
 static void MX_GPIO_Init(void)
 {
   /* USER CODE BEGIN MX_GPIO_Init_1 */
-/* USER CODE END MX_GPIO_Init_1 */
+  /* USER CODE END MX_GPIO_Init_1 */
 
   /* GPIO Ports Clock Enable */
   __HAL_RCC_GPIOD_CLK_ENABLE();
@@ -377,24 +341,117 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOA_CLK_ENABLE();
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
-/* USER CODE END MX_GPIO_Init_2 */
+  /* USER CODE END MX_GPIO_Init_2 */
 }
 
 /* USER CODE BEGIN 4 */
-void UART5_IRQHandler(void) {
-  HAL_UART_IRQHandler(&huart5);
-}
-
-void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
-  if (huart->Instance == UART5) {
-    g_cmd = s_rx_byte;
-    g_cmd_new = 1U;
-
-    HAL_UART_Receive_IT(&huart5,&s_rx_byte,1u);
-  }
-}
-
+/* 中断和回调都搬到 User/bsp/bsp_debug_uart.c 了 */
 /* USER CODE END 4 */
+
+/* USER CODE BEGIN Header_StartDefaultTask */
+/**
+  * @brief  Function implementing the defaultTask thread.
+  * @param  argument: Not used
+  * @retval None
+  */
+/* USER CODE END Header_StartDefaultTask */
+void StartDefaultTask(void *argument)
+{
+  /* USER CODE BEGIN 5 */
+  uint32_t tick = HAL_GetTick();
+  uint32_t beat = HAL_GetTick();
+
+  for(;;)
+  {
+    uint8_t c;
+
+    /* ---------------- 1. 取指令：队列里有几个就处理几个 ---------------- */
+    while (DebugUart_GetByte(&c))
+    {
+      printf("got %02X\r\n", c);
+
+      if ((c >= 0xF1u) && (c <= 0xF8u))
+      {
+        /* F1..F8：设置 1 号（底座）工作模式 */
+        uint8_t m = (uint8_t)(c - 0xF0u);
+        (void)BusServo_SetMode(1u, m);
+        printf("ID1 mode = %u\r\n", (unsigned)m);
+      }
+      else if ((c >= 0xC1u) && (c <= 0xC4u))
+      {
+        uint8_t sid = (uint8_t)(c - 0xC0u);
+        int16_t pos = -1;
+        if (BusServo_ReadPwm(sid, &pos) == BUS_SERVO_OK)
+        {
+          printf("ID %u pos = %d\r\n", (unsigned)sid, (int)pos);
+        }
+        else
+        {
+          printf("ID %u read fail\r\n", (unsigned)sid);
+        }
+      }
+      else if ((c >= 0xD1u) && (c <= 0xD4u))
+      {
+        uint8_t sid = (uint8_t)(c - 0xD0u);
+        (void)BusServo_Release(sid);
+        printf("ID %u released, then send E%u\r\n", (unsigned)sid, (unsigned)sid);
+      }
+      else if ((c >= 0xE1u) && (c <= 0xE4u))
+      {
+        uint8_t sid = (uint8_t)(c - 0xE0u);
+        (void)BusServo_Restore(sid);
+        printf("ID %u restored\r\n", (unsigned)sid);
+      }
+      else
+      {
+        Arm_Cmd(c);
+        printf("  B=%d S=%d E=%d G=%d\r\n",
+               (int)Arm_GetAngle(0U), (int)Arm_GetAngle(1U),
+               (int)Arm_GetAngle(2U), (int)Arm_GetAngle(3U));
+      }
+    }
+
+    /* ---------------- 2. 10ms 周期任务 ---------------- */
+    if ((HAL_GetTick() - tick) >= 10U)
+    {
+      tick += 10U;                 /* 累加而不是重新取，周期才不漂 */
+      Arm_Task();
+      ServoApp_Task();
+    }
+
+    /* ---------------- 3. 1s 心跳 ---------------- */
+    if ((HAL_GetTick() - beat) >= 1000U)
+    {
+      beat = HAL_GetTick();
+      printf("alive %lu\r\n", (unsigned long)beat);
+    }
+
+    osDelay(1);
+  }
+  /* USER CODE END 5 */
+}
+
+/**
+  * @brief  Period elapsed callback in non blocking mode
+  * @note   This function is called  when TIM7 interrupt took place, inside
+  * HAL_TIM_IRQHandler(). It makes a direct call to HAL_IncTick() to increment
+  * a global variable "uwTick" used as application time base.
+  * @param  htim : TIM handle
+  * @retval None
+  */
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+  /* USER CODE BEGIN Callback 0 */
+
+  /* USER CODE END Callback 0 */
+  if (htim->Instance == TIM7)
+  {
+    HAL_IncTick();
+  }
+  /* USER CODE BEGIN Callback 1 */
+
+  /* USER CODE END Callback 1 */
+}
 
 /**
   * @brief  This function is executed in case of error occurrence.
@@ -403,7 +460,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
-/* USER CODE END Error_Handler_Debug */
+  /* USER CODE END Error_Handler_Debug */
 }
 #ifdef USE_FULL_ASSERT
 /**
@@ -416,6 +473,6 @@ void Error_Handler(void)
 void assert_failed(uint8_t *file, uint32_t line)
 {
   /* USER CODE BEGIN 6 */
-/* USER CODE END 6 */
+  /* USER CODE END 6 */
 }
 #endif /* USE_FULL_ASSERT */
