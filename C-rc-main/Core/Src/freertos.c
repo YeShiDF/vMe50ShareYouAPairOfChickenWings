@@ -52,6 +52,13 @@ osThreadId_t defaultTaskHandle;
 const osThreadAttr_t defaultTask_attributes = {
   .name = "defaultTask",
   .stack_size = 128 * 4,
+  .priority = (osPriority_t) osPriorityLow,
+};
+/* Definitions for mtrGetSpd */
+osThreadId_t mtrGetSpdHandle;
+const osThreadAttr_t mtrGetSpd_attributes = {
+  .name = "mtrGetSpd",
+  .stack_size = 128 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
 
@@ -61,6 +68,7 @@ const osThreadAttr_t defaultTask_attributes = {
 /* USER CODE END FunctionPrototypes */
 
 void StartDefaultTask(void *argument);
+extern void StartTaskMtrGetSpd(void *argument);
 
 void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
 
@@ -95,6 +103,9 @@ void MX_FREERTOS_Init(void) {
   /* Create the thread(s) */
   /* creation of defaultTask */
   defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
+
+  /* creation of mtrGetSpd */
+  mtrGetSpdHandle = osThreadNew(StartTaskMtrGetSpd, NULL, &mtrGetSpd_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
   /* add threads, ... */

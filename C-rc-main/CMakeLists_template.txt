@@ -51,7 +51,7 @@ else ()
     add_compile_options(-Og -g)
 endif ()
 
-include_directories(${includes})
+include_directories(${includes} Core/User_File)
 
 add_definitions(${defines})
 

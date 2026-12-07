@@ -51,7 +51,7 @@
  *
  * 换板子时只改这一段，其余代码不用动。
  * ===========================================================================*/
-
+#define LOCAL_UART_HANDLE huart4
 #if !IFCTRL
 /* ------------------------------ 车端 ------------------------------------ */
 extern DMA_HandleTypeDef hdma_uart4_rx;
@@ -59,11 +59,11 @@ extern DMA_HandleTypeDef hdma_uart4_tx;
 lora_t lora_local = {
     .mac     = CAR_MAC,             /* 本机地址：车 */
     .channel = LORA_CHANNEL,
-    .rx_port = GPIOA,
-    .tx_port = GPIOA,
-    .rx_pin  = 9,                   /* PA2 = USART2_TX，接模块 RX */
-    .tx_pin  = 10,                   /* PA3 = USART2_RX，接模块 TX */
-    .huart   = &huart4,
+    .rx_port = GPIOC,
+    .tx_port = GPIOC,
+    .rx_pin  = 10,
+    .tx_pin  = 11,
+    .huart   = &LOCAL_UART_HANDLE,
     .hdma_rx = &hdma_uart4_rx,     /* 车端用 DMA 收，见 usart.c 的 MspInit */
     .hdma_tx = &hdma_uart4_tx,
 };
@@ -78,7 +78,7 @@ lora_t lora_client = {
  * @note  只有车端有这个口，所以放在 !IFCTRL（车端）分支里
  */
 void dbg_send(const char *s) {
-    HAL_UART_Transmit(&huart1, (const uint8_t *)s, (uint16_t)strlen(s), 200);
+    HAL_UART_Transmit(&LOCAL_UART_HANDLE, (const uint8_t *)s, (uint16_t)strlen(s), 200);
 }
 
 #else

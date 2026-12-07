@@ -20,11 +20,18 @@
 #include "main.h"
 #include "cmsis_os.h"
 #include "dma.h"
+#include "tim.h"
 #include "usart.h"
 #include "gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "chassis.h"
+#include "encoder.h"
+#include "motor.h"
+#include "arm.h"
+#include "lora.h"
+#include "servo_app.h"
 
 /* USER CODE END Includes */
 
@@ -91,9 +98,22 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_DMA_Init();
+  MX_TIM1_Init();
+  MX_TIM3_Init();
+  MX_TIM8_Init();
+  MX_TIM4_Init();
+  MX_TIM5_Init();
+  MX_USART2_UART_Init();
   MX_UART4_Init();
+  MX_UART5_Init();
+  MX_USART3_UART_Init();
   /* USER CODE BEGIN 2 */
-
+  Encoder_InitAll();       /* 先开编码器，对齐"上一拍计数" */
+  Motor_InitAll();         /* 配方向脚 + 启动四路 PWM + 装 PID */
+  chassisInit();
+  Arm_Init();
+  ServoApp_Init(&huart3);  /* 会阻塞几百 ms（总线有超时等待），必须在调度器启动前 */
+  lora_init();
   /* USER CODE END 2 */
 
   /* Init scheduler */
