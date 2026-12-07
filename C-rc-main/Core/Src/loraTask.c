@@ -22,6 +22,7 @@
 #include "freertos_os2.h"
 #include "task.h"
 #include "usart.h"
+#include "buffer.h"
 
 /**
  * @brief 指令处理任务
@@ -30,32 +31,5 @@
  * @note 任务函数不能返回。一旦 return，FreeRTOS 会进 prvTaskExitError()
  *       关中断死循环，整块板子就停摆了。
  */
-void StartTaskMainCmd(void *argument) {
-    (void)argument;
-
-    uint8_t cmd = 0x00;
-
-    for (;;) {
-        cmd = 0x00;
-
-        /* 队列里没数据时在这里阻塞，不占 CPU；来一个字节就唤醒一次 */
-        osMessageQueueGet(cmdQueueHandle, &cmd, 0, osWaitForever);
-
-        /* --------------------------------------------------------------
-         * 业务解析区
-         * 当前只把字节取出来，还没做拼帧。典型写法：
-         *
-         *   static uint8_t frame[16];
-         *   static uint8_t idx = 0;
-         *   frame[idx++] = cmd;
-         *   if (idx >= 4) {            // 假设定长 4 字节
-         *       HandleCommand(frame);  // 解析并执行
-         *       idx = 0;
-         *   }
-         *
-         * 注意：这里不要做耗时操作，会把后面到达的字节堵在队列里。
-         * -------------------------------------------------------------- */
-    }
-}
 //预计包结构：包头（0x91） + 包总长 + 包序号（2byte） + 数据（nbyte） + 校验（crc或和）
 //预计数据结构：

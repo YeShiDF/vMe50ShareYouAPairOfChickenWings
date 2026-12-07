@@ -54,6 +54,8 @@
 
 #if !IFCTRL
 /* ------------------------------ 车端 ------------------------------------ */
+extern DMA_HandleTypeDef hdma_uart4_rx;
+extern DMA_HandleTypeDef hdma_uart4_tx;
 lora_t lora_local = {
     .mac     = CAR_MAC,             /* 本机地址：车 */
     .channel = LORA_CHANNEL,
@@ -61,9 +63,9 @@ lora_t lora_local = {
     .tx_port = GPIOA,
     .rx_pin  = 9,                   /* PA2 = USART2_TX，接模块 RX */
     .tx_pin  = 10,                   /* PA3 = USART2_RX，接模块 TX */
-    .huart   = &huart1,
-    .hdma_rx = &hdma_usart1_rx,     /* 车端用 DMA 收，见 usart.c 的 MspInit */
-    .hdma_tx = &hdma_usart1_tx,
+    .huart   = &huart4,
+    .hdma_rx = &hdma_uart4_rx,     /* 车端用 DMA 收，见 usart.c 的 MspInit */
+    .hdma_tx = &hdma_uart4_tx,
 };
 
 lora_t lora_client = {

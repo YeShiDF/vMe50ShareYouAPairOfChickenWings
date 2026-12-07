@@ -1,6 +1,56 @@
-
+/**
+  ******************************************************************************
+  * @file    cmd.h
+  * @brief   遥控指令接收模块（拆包 / 序号过滤 / 解析 / 保活）
+  ******************************************************************************
+  * 这个模块自带任务创建，不需要在 CubeMX 里配任务。迁移工程时只做两件事
+  * （都在 USER CODE 区，CubeMX 重新生成不会丢）：
+  *     1. freertos.c 的 USER CODE BEGIN Includes 里  #include "cmd.h"
+  *     2. freertos.c 的 USER CODE BEGIN Init     里  cmdInit();
+  *   串口那一侧：HAL_UART_RxCpltCallback 里调 bufWrtieCmd(&rxBit, 1)。
+  *
+  * 帧格式（发送端必须完全一致）
+  *   0        : 0x91            包头
+  *   1        : LEN             整帧字节数（含包头和校验）
+  *   2,3      : SEQ             大端序号
+  *   4..LEN-2 : 数据（TYPE + 参数）
+  *   LEN-1    : SUM = 帧[0] … 帧[LEN-2] 的累加和
+  ******************************************************************************
+  */
 
 #ifndef C_RC_MAIN_CMD_H
 #define C_RC_MAIN_CMD_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define DATA_PAC_HEAD       0x91
+
+/* 运动帧的 TYPE，数据区 4 字节：TYPE | vx(int8) | vy(int8) | AUX */
+#define CMD_TYPE_MOTION     0x10
+
+/* 多久没收到新帧就判定失联（毫秒） */
+#define CMD_TIMEOUT_MS      400
+
+/**
+ * @brief  指令接收模块初始化：创建 cmdRx 任务
+ * @retval 0 成功；-1 创建失败（通常是 osKernelInitialize() 还没调用，或堆不够）
+ *
+ * @note   必须在 osKernelInitialize() 之后调用。本工程放在
+ *         freertos.c 的 USER CODE BEGIN Init 里，那正好在 osKernelInitialize()
+ *         之后、osKernelStart() 之前。
+ *         幂等：重复调用不会创建第二个任务。
+ */
+int cmdInit(void);
+
+/**
+ * @brief  任务入口。一般不用直接调，由 cmdInit() 创建
+ */
+void StartTaskCmdRx(void *argument);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif //C_RC_MAIN_CMD_H

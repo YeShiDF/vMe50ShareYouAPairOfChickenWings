@@ -20,11 +20,16 @@
 #include "main.h"
 #include "cmsis_os.h"
 #include "tim.h"
+#include "usart.h"
 #include "gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "motor.h"               /* 电机驱动：Motor_InitAll / Motor_SetRpm */
+#include "encoder.h"             /* 编码器：Encoder_InitAll / Encoder_UpdateAll */
+#include "chassis.h"             /* 底盘：chassisInit / chassisSetVelocity */
+#include "chassis_test.h"        /* 纯硬件自检（chassis_test.c，绕开驱动库） */
+#include "motor_full_test.h"     /* 全速测试（走完整驱动库链路） */
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -34,7 +39,11 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+/* 底盘硬件自检开关：
+ *   1 = 上电就跑 chassis_test.c（阻塞，调度器不会启动，绕开驱动库）
+ *   0 = 正常启动 FreeRTOS，由 motor_full_test 任务走完整驱动库链路
+ * 两者互斥，只能开一个。 */
+#define CHASSIS_TEST_ENABLE   0
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -92,8 +101,24 @@ int main(void)
   MX_TIM1_Init();
   MX_TIM3_Init();
   MX_TIM8_Init();
+  MX_TIM4_Init();
+  MX_TIM5_Init();
+  MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
-
+#if CHASSIS_TEST_ENABLE
+  /* 阻塞式自检，永不返回 —— 后面的 osKernelStart() 不会执行，这是预期行为。
+   * 先架空四轮再跑。看轮子的顺序和方向，比什么都直观。 */
+  ChassisTest_Run();
+#else
+  /* 驱动库初始化：必须在 osKernelStart() 之前完成，顺序不要调换。
+   *   Encoder_InitAll —— 启动四路编码器接口，并把"上一拍计数"对齐
+   *   Motor_InitAll   —— 配方向脚、启动四路 PWM、给每台电机装一个 PID
+   *   chassisInit     —— 底盘三个状态量清零（内部会给四轮下发 0 rpm）
+   * 注意：之后任务里的 Motor_SetRpm 依赖这些 PID 实例，漏掉初始化会直接 HardFault。 */
+  Encoder_InitAll();
+  Motor_InitAll();
+  chassisInit();
+#endif
   /* USER CODE END 2 */
 
   /* Init scheduler */

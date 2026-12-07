@@ -19,8 +19,8 @@
 
 /* IN2（方向脚）：M1~M4 = PC0 / PC1 / PC2 / PC3
  * IN1（PWM）由 motor.c 里的电机表指定：TIM8_CH1~CH4（PC6~PC9） */
-#define MTR1_DIR_PORT   GPIOA
-#define MTR1_DIR_PIN    GPIO_PIN_10
+#define MTR1_DIR_PORT   GPIOC
+#define MTR1_DIR_PIN    GPIO_PIN_0
 #define MTR2_DIR_PORT   GPIOC
 #define MTR2_DIR_PIN    GPIO_PIN_1
 #define MTR3_DIR_PORT   GPIOC

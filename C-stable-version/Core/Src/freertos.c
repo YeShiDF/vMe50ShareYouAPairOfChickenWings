@@ -25,7 +25,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "motor_full_test.h"        /* 全速测试任务（Core/Src/motor_full_test.c） */
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -54,6 +54,13 @@ const osThreadAttr_t defaultTask_attributes = {
   .stack_size = 128 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
+/* Definitions for mtrGetSpd */
+osThreadId_t mtrGetSpdHandle;
+const osThreadAttr_t mtrGetSpd_attributes = {
+  .name = "mtrGetSpd",
+  .stack_size = 128 * 4,
+  .priority = (osPriority_t) osPriorityNormal,
+};
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
@@ -61,6 +68,7 @@ const osThreadAttr_t defaultTask_attributes = {
 /* USER CODE END FunctionPrototypes */
 
 void StartDefaultTask(void *argument);
+extern void StartTaskMtrGetSpd(void *argument);
 
 void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
 
@@ -94,8 +102,19 @@ void MX_FREERTOS_Init(void) {
   /* creation of defaultTask */
   defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
 
+  /* creation of mtrGetSpd */
+  mtrGetSpdHandle = osThreadNew(StartTaskMtrGetSpd, NULL, &mtrGetSpd_attributes);
+
   /* USER CODE BEGIN RTOS_THREADS */
-  /* add threads, ... */
+  /* 全速测试任务：只负责按节奏给目标，速度环在 mtrGetSpd 里跑。
+   * 优先级放低一档，保证 10 ms 的测速/PID 节拍不被它挤掉。
+   * 栈 256 字（1 KB）：hold 里没有大数组，够用。 */
+  static const osThreadAttr_t motorFullTest_attr = {
+      .name       = "motorFullTest",
+      .stack_size = 256 * 4,
+      .priority   = (osPriority_t) osPriorityBelowNormal,
+  };
+  osThreadNew(MotorFullTest_Task, NULL, &motorFullTest_attr);
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */
