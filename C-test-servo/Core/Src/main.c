@@ -18,27 +18,25 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include<stdio.h>
+#include"bsp_debug_uart.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include <stdio.h>          /* printf / getchar 的声明 */
-#include "servo_app.h"      /* 舵机应用层：ServoApp_xxx */
+#include "servo_app.h"
+#include "arm.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
-
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-/* 演示开关：0 = 不动作，1 = 上电后每 2 秒在 45°/225° 之间来回 */
-#define SERVO_DEMO_ENABLE 0
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
 /* USER CODE BEGIN PM */
-
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
@@ -46,7 +44,6 @@ UART_HandleTypeDef huart1;
 UART_HandleTypeDef huart3;
 
 /* USER CODE BEGIN PV */
-
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -55,28 +52,58 @@ static void MX_GPIO_Init(void);
 static void MX_USART1_UART_Init(void);
 static void MX_USART3_UART_Init(void);
 /* USER CODE BEGIN PFP */
-
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-/*
- * printf 的底层出口。
- * newlib 的 printf 最终会调用 syscalls.c 里的 _write()，
- * 而 _write() 是 weak 的，它逐字节调用 __io_putchar()。
- * 这个函数不定义的话链接不报错，但运行时跳到 0 地址 -> HardFault。
- */
 int __io_putchar(int ch)
 {
-  HAL_UART_Transmit(&huart1, (uint8_t *)&ch, 1U, 100U);
+  uint32_t t0 = HAL_GetTick();
+
+  /* 直接写 DR：绕开 HAL 状态机。
+     之前用 HAL_UART_Transmit，遇到 ORE 会直接返回错误，printf 的字节被吞掉，
+     屏幕上就会出现乱码方框或者整行消失。 */
+  while ((UART5->SR & USART_SR_TXE) == 0U)
+  {
+    if ((HAL_GetTick() - t0) > 5U)
+    {
+      return ch;                 /* 串口卡住就不死等，宁可丢一个字节 */
+    }
+  }
+  UART5->DR = (uint8_t)ch;
   return ch;
 }
 
-/* 同理，scanf / getchar 的入口；这里用不到，返回 -1 防止卡死 */
-int __io_getchar(void)
+/* 不经过 printf 的调试输出：直接写 UART5->DR */
+static void dbg_str(const char *s)
 {
-  return -1;
+  while (*s != '\0')
+  {
+    uint32_t t0 = HAL_GetTick();
+    while ((UART5->SR & USART_SR_TXE) == 0U)
+    {
+      if ((HAL_GetTick() - t0) > 5U) { break; }
+    }
+    UART5->DR = (uint8_t)(*s++);
+  }
 }
+
+static void dbg_num(const char *tag, uint8_t v)
+{
+  char    b[8];
+  uint8_t n = 0U;
+
+  while (*tag != '\0') { b[n++] = *tag++; }
+  b[n++] = (char)('0' + (v % 10U));
+  b[n++] = '\r';
+  b[n++] = '\n';
+  b[n]   = '\0';
+  dbg_str(b);
+}
+
+static uint8_t s_rx_byte;
+volatile uint8_t g_cmd = 0u;
+volatile uint8_t g_cmd_new = 0u;
 /* USER CODE END 0 */
 
 /**
@@ -87,8 +114,7 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-
-  /* USER CODE END 1 */
+/* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
 
@@ -96,57 +122,136 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
-
-  /* USER CODE END Init */
+/* USER CODE END Init */
 
   /* Configure the system clock */
   SystemClock_Config();
 
   /* USER CODE BEGIN SysInit */
-
-  /* USER CODE END SysInit */
+/* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_USART1_UART_Init();
   MX_USART3_UART_Init();
   /* USER CODE BEGIN 2 */
-  printf("\r\n==== bus servo init ====\r\n");
+  setvbuf(stdout, NULL, _IONBF, 0);
+  DebugUart_Init();
+  printf("hello world\r\n");
 
-  ServoApp_Init(&huart3);                  /* 绑定串口，四颗摆到行程中点 */
-  printf("init status : %d\r\n", (int)ServoApp_LastStatus());
+  /* ★ 必须在 DebugUart_Init() 之后才打印，否则字节直接丢掉 */
+  ServoApp_Init(&huart3);   /* 舵机总线：USART3 半双工，PB10 */
+  Arm_Init();               /* 关节表就位，四颗摆到开机姿态 */
 
-  uint8_t mask = ServoApp_ScanPresent();   /* 0x0F = ID 1~4 都在线 */
-  printf("present mask: 0x%02X\r\n", mask);
-  /* USER CODE END 2 */
+  dbg_str("S\r\n");
+  dbg_num("P1=", (uint8_t)BusServo_Ping(1U));
+  dbg_num("P2=", (uint8_t)BusServo_Ping(2U));
+  dbg_num("P3=", (uint8_t)BusServo_Ping(3U));
+  dbg_num("P4=", (uint8_t)BusServo_Ping(4U));
+  dbg_str("E\r\n");
+
+  /* === 链路质量自检：对 001 连发 100 次 PRAD，统计成功率 === */
+  {
+    uint16_t ok = 0U;
+    int16_t  v  = 0;
+    uint8_t  k;
+    for (k = 0U; k < 100U; k++)
+    {
+      if (BusServo_ReadPwm(1U, &v) == BUS_SERVO_OK) { ok++; }
+    }
+    printf("PRAD ok %u/100, last=%d\r\n", (unsigned)ok, (int)v);
+  }
+
+
+  HAL_UART_Receive_IT(&huart5,&s_rx_byte,1u);
+/* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   uint32_t tick = HAL_GetTick();           /* 定时基准，只在进入循环前取一次 */
+  uint32_t last = HAL_GetTick();           /* 10ms 节拍基准 */
 
   while (1)
   {
     /* USER CODE END WHILE */
-
+if (g_cmd_new) {
+  uint8_t c = g_cmd;
+  g_cmd_new = 0u;
+  printf("got %02X\r\n",c);
+  if ((c >= 0xF1u) && (c <= 0xF8u))
+  {
+    /* F1..F8：设置 1 号（底座）工作模式，5/6 = 360度定圈 正/反转 */
+    uint8_t m = (uint8_t)(c - 0xF0u);
+    (void)BusServo_SetMode(1u, m);
+    printf("ID1 mode = %u\r\n", (unsigned)m);
+  }
+  else if ((c >= 0xC1u) && (c <= 0xC4u))
+  {
+    /* C1..C4：读这一颗的实际位置（PRAD） */
+    uint8_t  sid = (uint8_t)(c - 0xC0u);
+    int16_t  pos = -1;
+    if (BusServo_ReadPwm(sid, &pos) == BUS_SERVO_OK)
+    {
+      printf("ID %u pos = %d\r\n", (unsigned)sid, (int)pos);
+    }
+    else
+    {
+      printf("ID %u read fail\r\n", (unsigned)sid);
+    }
+  }
+  else if ((c >= 0xD1u) && (c <= 0xD4u))
+  {
+    /* D1..D4：释放扭力，可以用手掰 */
+    uint8_t sid = (uint8_t)(c - 0xD0u);
+    (void)BusServo_Release(sid);
+    printf("ID %u released (手掰吧), then send E%u\r\n", (unsigned)sid, (unsigned)sid);
+  }
+  else if ((c >= 0xE1u) && (c <= 0xE4u))
+  {
+    /* E1..E4：恢复扭力，锁在当前角度 */
+    uint8_t sid = (uint8_t)(c - 0xE0u);
+    (void)BusServo_Restore(sid);
+    printf("ID %u restored\r\n", (unsigned)sid);
+  }
+  else if ((c >= 0xB1u) && (c <= 0xB4u))
+  {
+    uint8_t sid = (uint8_t)(c - 0xB0u);       /* B1..B4 = 单独扫一颗 */
+    printf("sweep %u: 1000 -> 2000 -> 1500\r\n", (unsigned)sid);
+    BusServo_SetPwm(sid, 1000u, 600u);
+    HAL_Delay(900);
+    BusServo_SetPwm(sid, 2000u, 600u);
+    HAL_Delay(900);
+    BusServo_SetPwm(sid, 1500u, 600u);
+    HAL_Delay(300);
+    printf("sweep %u done\r\n", (unsigned)sid);
+  }
+  else if ((c >= 0xA1u) && (c <= 0xA4u))
+  {
+    uint8_t new_id = (uint8_t)(c - 0xA0u);
+    printf("set id -> %u\r\n", (unsigned)new_id);
+    BusServo_SetId(0u, new_id);   /* 把 000 改成 new_id */
+  }
+  else
+  {
+    Arm_Cmd(c);                   /* 普通指令交给机械臂 */
+    printf("  B=%d S=%d E=%d G=%d\r\n",
+           (int)Arm_GetAngle(0U), (int)Arm_GetAngle(1U),
+           (int)Arm_GetAngle(2U), (int)Arm_GetAngle(3U));
+  }
+}
     /* USER CODE BEGIN 3 */
-    /* 10ms 周期任务：tick 用累加而不是重新取时间，周期才不漂 */
-    if ((HAL_GetTick() - tick) >= SERVO_TASK_PERIOD_MS)
+    if (HAL_GetTick() - last >= 10U)
     {
-      tick += SERVO_TASK_PERIOD_MS;
-      ServoApp_Task();
+      last = HAL_GetTick();
+      ServoApp_Task();                     /* 角度斜坡 + 真正把帧发到总线 */
+      Arm_Task();                          /* 按住时的连发 */
     }
 
-#if SERVO_DEMO_ENABLE
-    /* 演示：每 2 秒在 45° 和 225° 之间来回 */
-    static uint32_t last_demo = 0;
-    static int16_t  demo_deg  = 45;
-    if ((HAL_GetTick() - last_demo) > 2000U)
+    if (HAL_GetTick() - tick >= 1000U)
     {
-      last_demo = HAL_GetTick();
-      ServoApp_SetAll((int16_t[]){demo_deg, demo_deg, demo_deg, demo_deg});
-      demo_deg = (demo_deg == 45) ? 225 : 45;
+      tick = HAL_GetTick();
+      printf("alive %lu\r\n", (unsigned long)tick);
     }
-#endif
   }
   /* USER CODE END 3 */
 }
@@ -264,8 +369,7 @@ static void MX_USART3_UART_Init(void)
 static void MX_GPIO_Init(void)
 {
   /* USER CODE BEGIN MX_GPIO_Init_1 */
-
-  /* USER CODE END MX_GPIO_Init_1 */
+/* USER CODE END MX_GPIO_Init_1 */
 
   /* GPIO Ports Clock Enable */
   __HAL_RCC_GPIOD_CLK_ENABLE();
@@ -273,11 +377,22 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOA_CLK_ENABLE();
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
-
-  /* USER CODE END MX_GPIO_Init_2 */
+/* USER CODE END MX_GPIO_Init_2 */
 }
 
 /* USER CODE BEGIN 4 */
+void UART5_IRQHandler(void) {
+  HAL_UART_IRQHandler(&huart5);
+}
+
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
+  if (huart->Instance == UART5) {
+    g_cmd = s_rx_byte;
+    g_cmd_new = 1U;
+
+    HAL_UART_Receive_IT(&huart5,&s_rx_byte,1u);
+  }
+}
 
 /* USER CODE END 4 */
 
@@ -288,12 +403,7 @@ static void MX_GPIO_Init(void)
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
-  /* User can add his own implementation to report the HAL error return state */
-  __disable_irq();
-  while (1)
-  {
-  }
-  /* USER CODE END Error_Handler_Debug */
+/* USER CODE END Error_Handler_Debug */
 }
 #ifdef USE_FULL_ASSERT
 /**
@@ -306,8 +416,6 @@ void Error_Handler(void)
 void assert_failed(uint8_t *file, uint32_t line)
 {
   /* USER CODE BEGIN 6 */
-  /* User can add his own implementation to report the file name and line number,
-     ex: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
-  /* USER CODE END 6 */
+/* USER CODE END 6 */
 }
 #endif /* USE_FULL_ASSERT */

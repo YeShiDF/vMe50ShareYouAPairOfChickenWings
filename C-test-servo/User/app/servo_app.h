@@ -15,10 +15,10 @@
 #define SERVO_NUM            (4U)
 
 /* 每 10ms 调用一次 ServoApp_Task，这个常量要和调用周期一致 */
-#define SERVO_TASK_PERIOD_MS (10U)
+#define SERVO_TASK_PERIOD_MS (20U)
 
 /* 一次同步动作给舵机的执行时间，比周期略长一点，动作才连贯 */
-#define SERVO_MOVE_TIME_MS   (15U)
+#define SERVO_MOVE_TIME_MS   (250U)
 
 typedef struct
 {

@@ -18,6 +18,9 @@ static servo_unit_t s_servo[SERVO_NUM] =
 /* 最近一次总线操作的结果，调试时能看到"到底哪一步失败" */
 static bus_servo_status_t s_last_status = BUS_SERVO_OK;
 
+/* 目标有变化才发帧：1=有未发送的新目标 */
+static volatile uint8_t s_dirty = 0U;
+
 /* ============================ 内部函数 ============================ */
 
 /**
@@ -60,21 +63,12 @@ static uint16_t deg_to_pwm(const servo_unit_t *u, int16_t deg)
   return (uint16_t)pwm;
 }
 
-/**
-  * @brief  每个周期能走多少度。
-  */
-static int16_t step_per_tick(const servo_unit_t *u)
-{
-  int16_t step = (int16_t)(((uint32_t)u->speed_dps + 50U) / 100U);
-
-  if (step < 1)
-  {
-    step = 1;      /* 再慢也得走，否则永远到不了 */
-  }
-  return step;
-}
-
 /* ============================ 对外接口 ============================ */
+
+/* 上电时每个关节停的安全角度（度）。
+   底座 135 = 中位；肩 168 在 135~202 中间；肘 67 在 40~94 中间；夹爪 135。
+   ★ 千万别写死 135（=1500），肘的上限只有 1200，1500 会顶住结构。 */
+static const int16_t s_boot_deg[SERVO_NUM] = { 135, 108, 238, 135 };
 
 void ServoApp_Init(UART_HandleTypeDef *huart)
 {
@@ -84,10 +78,10 @@ void ServoApp_Init(UART_HandleTypeDef *huart)
 
   BusServo_Init(huart);
 
-  /* 上电先摆到行程中点，让机械结构有个确定的基准 */
+  /* 上电先摆到各自的机械安全位，让结构有个确定的基准 */
   for (i = 0U; i < SERVO_NUM; i++)
   {
-    s_servo[i].cur_deg = (int16_t)(s_servo[i].range_deg / 2U);
+    s_servo[i].cur_deg = s_boot_deg[i];
     s_servo[i].tgt_deg = s_servo[i].cur_deg;
 
     ids[i]  = s_servo[i].id;
@@ -101,56 +95,22 @@ void ServoApp_Task(void)
 {
   uint8_t  ids[SERVO_NUM];
   uint16_t pwms[SERVO_NUM];
-  uint8_t  count = 0U;
   uint8_t  i;
+
+  if (s_dirty == 0U)
+  {
+    return;                        /* 目标没变，不占总线 */
+  }
+  s_dirty = 0U;
 
   for (i = 0U; i < SERVO_NUM; i++)
   {
-    int16_t step;
-    uint8_t moved = 0U;
-
-    if (s_servo[i].cur_deg == s_servo[i].tgt_deg)
-    {
-      continue;                    /* 已经到位，这个周期不用管它 */
-    }
-
-    step = step_per_tick(&s_servo[i]);
-
-    if (s_servo[i].cur_deg < s_servo[i].tgt_deg)
-    {
-      s_servo[i].cur_deg += step;
-      if (s_servo[i].cur_deg > s_servo[i].tgt_deg)
-      {
-        s_servo[i].cur_deg = s_servo[i].tgt_deg;
-      }
-      moved = 1U;
-    }
-    else
-    {
-      s_servo[i].cur_deg -= step;
-      if (s_servo[i].cur_deg < s_servo[i].tgt_deg)
-      {
-        s_servo[i].cur_deg = s_servo[i].tgt_deg;
-      }
-      moved = 1U;
-    }
-
-    if (moved != 0U)
-    {
-      ids[count]  = s_servo[i].id;
-      pwms[count] = deg_to_pwm(&s_servo[i], s_servo[i].cur_deg);
-      count++;
-    }
+    ids[i]  = s_servo[i].id;
+    pwms[i] = deg_to_pwm(&s_servo[i], s_servo[i].tgt_deg);
   }
 
-  if (count == 0U)
-  {
-    return;                          /* 都不动就不占总线带宽 */
-  }
-
-  /* 注意：这里是一帧发完，不是分四次发。
-     分四次发四颗舵机会先后启动，机械臂会扭一下 */
-  s_last_status = BusServo_SetPwmSync(ids, pwms, count, SERVO_MOVE_TIME_MS);
+  /* 一帧发完。T 给 250ms，让舵机自己插值走完，主控不再每 10ms 改目标 */
+  s_last_status = BusServo_SetPwmSync(ids, pwms, SERVO_NUM, SERVO_MOVE_TIME_MS);
 }
 
 void ServoApp_SetAngle(uint8_t idx, int16_t deg)
@@ -169,7 +129,12 @@ void ServoApp_SetAngle(uint8_t idx, int16_t deg)
     deg = (int16_t)s_servo[idx].range_deg;
   }
 
-  s_servo[idx].tgt_deg = deg;
+  if (deg != s_servo[idx].tgt_deg)
+  {
+    s_servo[idx].tgt_deg = deg;
+    s_servo[idx].cur_deg = deg;
+    s_dirty = 1U;
+  }
 }
 
 void ServoApp_SetAll(const int16_t *deg)
