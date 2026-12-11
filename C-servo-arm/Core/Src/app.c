@@ -30,19 +30,19 @@ typedef struct {
 } joint_pwm_t;
 
 static const joint_pwm_t s_pwm[SERVO_NUM] = {
-    { 1500u,   0u },   /* 底座：不用 */
-    { 1003u, 585u },   /* 肩：1003(压到底) ~ 1588(抬到底) */
-    { 2162u, 338u },   /* 肘：2162(收到底) ~ 2500(伸到底，再往上就绕回 500) */
-    { 1571u, 267u },   /* 爪：1571(最紧) ~ 1838(最松) */
+    { 1500u,    0u },   /* 底座：不用 */
+    { 1003u,  585u },   /* 肩：1003(压到底) ~ 1588(抬到底) */
+    { 1039u, 1080u },   /* 肘：1039(收到底) ~ 2119(伸到底) —— 2026-12-11 重装后实测 */
+    { 1708u,  312u },   /* 爪：1708(最紧) ~ 2020(最松) —— 2026-12-11 重装后实测 */
 };
 
 /* 中位姿态（0x09 回中位），单位是 pos
- * 肩 1003+297 = 1300；肘 2162+100 = 2262；爪 1571+133 = 1704 */
-static const int16_t s_mid_pos[SERVO_NUM] = { 0, 297, 100, 133 };
+ * 肩 1003+297 = 1300；肘 1039+540 = 1579；爪 1708+156 = 1864 */
+static const int16_t s_mid_pos[SERVO_NUM] = { 0, 297, 540, 156 };
 /* ============================================================ */
 
 static cmd_queue_t *s_q = NULL;
-static int16_t      s_pos[SERVO_NUM] = { 0, 297, 100, 133 };
+static int16_t      s_pos[SERVO_NUM] = { 0, 297, 540, 156 };
 
 /* 每个关节一步走多少，下标和上面一致 */
 static const int16_t s_step_pwm[SERVO_NUM] = {
@@ -57,11 +57,13 @@ static void App_Send(uint8_t id, int16_t pos, uint16_t ms)
 
     if ((id < 1u) || (id > SERVO_NUM)) return;
 
+    /* 夹在关节自己的行程里，上电第一次和越界时都不会顶死 */
+    if (pos < 0) pos = 0;
+    if (pos > (int16_t)s_pwm[id - 1u].span) pos = (int16_t)s_pwm[id - 1u].span;
+
     s_pos[id - 1u] = pos;
 
     pwm = (int32_t)s_pwm[id - 1u].lo + pos;
-    if (pwm < 500)  pwm = 500;
-    if (pwm > 2500) pwm = 2500;
 
     Servo_Move(id, (uint16_t)pwm, ms);
 }
@@ -133,6 +135,12 @@ void App_Init(UART_HandleTypeDef *huart)
 
     s_q = CmdQueue_Handle();  /* 全工程唯一队列 */
     CmdQueue_Clear(s_q);      /* 上电从空队列开始 */
+}
+
+int App_Post(uint8_t code)
+{
+    /* 不依赖 s_q：App_Init 还没跑也能安全调用（队列是静态的） */
+    return CmdQueue_Push(CmdQueue_Handle(), code);
 }
 
 void App_Loop(void)

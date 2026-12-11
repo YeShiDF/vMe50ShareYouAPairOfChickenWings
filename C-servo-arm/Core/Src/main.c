@@ -95,24 +95,6 @@ int main(void)
   MX_USART3_UART_Init();
   /* USER CODE BEGIN 2 */
   App_Init(&huart3);
-
-  /* ===== 临时标定：看爪子和肘的真实行程到底有多大 ===== */
-  {
-    HAL_Delay(1000);
-
-    /* 爪子：中位 -> 开到 PWM 2100 -> 合到 1571 -> 回中位 */
-    Servo_Move(4u, 1704u, 800u);  HAL_Delay(1200);
-    Servo_Move(4u, 2100u, 800u);  HAL_Delay(1800);
-    Servo_Move(4u, 1571u, 800u);  HAL_Delay(1800);
-    Servo_Move(4u, 1704u, 800u);  HAL_Delay(1200);
-
-    /* 肘：中位 -> 到 2500 -> 到 2000 -> 回中位 */
-    Servo_Move(3u, 2262u, 800u);  HAL_Delay(1200);
-    Servo_Move(3u, 2500u, 800u);  HAL_Delay(1800);
-    Servo_Move(3u, 2000u, 800u);  HAL_Delay(1800);
-    Servo_Move(3u, 2262u, 800u);  HAL_Delay(1200);
-  }
-  /* ===== 临时标定结束 ===== */
   /* USER CODE END 2 */
 
   /* Infinite loop */
