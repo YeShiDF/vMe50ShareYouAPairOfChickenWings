@@ -26,6 +26,9 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "cmd.h"          /* 遥控指令接收模块（自带任务创建） */
+#include "line.h"         /* StartLineTask：循迹 */
+#include "servo_app.h"    /* ServoApp_Task：舵机总线刷新（阻塞式，单独开任务） */
+#include "chassis.h"      /* 上电自检用 */
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -64,7 +67,8 @@ const osThreadAttr_t mtrGetSpd_attributes = {
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
-
+static void ServoTaskEntry(void *argument);
+static void LineTaskEntry(void *argument);
 /* USER CODE END FunctionPrototypes */
 
 void StartDefaultTask(void *argument);
@@ -108,7 +112,24 @@ void MX_FREERTOS_Init(void) {
   mtrGetSpdHandle = osThreadNew(StartTaskMtrGetSpd, NULL, &mtrGetSpd_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
-  /* add threads, ... */
+  /* ---- 舵机总线：必须单独一个任务 --------------------------------------
+   * ServoApp_Task() 内部走 BusServo → BspUart_Send，用的是**阻塞** HAL_UART_Transmit，
+   * 超时给到 800 ms。放进 10 ms 的测速环里会把 PID 节拍直接拖崩，所以单独放这里，
+   * 优先级压到 Low：它慢一点没关系，但不能挡住 mtrGetSpd。 */
+  static const osThreadAttr_t servoTask_attr = {
+      .name       = "servo",
+      .stack_size = 256 * 4,
+      .priority   = (osPriority_t) osPriorityLow,
+  };
+  osThreadNew(ServoTaskEntry, NULL, &servoTask_attr);
+
+  /* ---- 循迹：StartLineTask() 是 void(void) 且内部死循环，包一层入口 ---- */
+  static const osThreadAttr_t lineTask_attr = {
+      .name       = "line",
+      .stack_size = 512 * 4,
+      .priority   = (osPriority_t) osPriorityBelowNormal,
+  };
+  osThreadNew(LineTaskEntry, NULL, &lineTask_attr);
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */
@@ -127,16 +148,51 @@ void MX_FREERTOS_Init(void) {
 void StartDefaultTask(void *argument)
 {
   /* USER CODE BEGIN StartDefaultTask */
+/* 上电自检：四轮 25%（≈150 rpm）转 1.5 秒后自动停，用来确认电机链路。
+ * 正式跑车请改成 0 —— 关掉之后上电轮子不动是正常的，要等遥控指令。
+ * 2026-12-08：调试遥控期间先设 0。否则每次复位车都自己窜一下，
+ * 很容易在接线/对码时突然冲出去。 */
+#define APP_BOOT_SELFTEST   0
+
+#if APP_BOOT_SELFTEST
+  chassisSetVelocity(25, 0, 0);
+  osDelay(1500);
+  chassisSetVelocity(0, 0, 0);
+#endif
+
   /* Infinite loop */
   for(;;)
   {
-    osDelay(1);
+    osDelay(1000);
   }
   /* USER CODE END StartDefaultTask */
 }
 
 /* Private application code --------------------------------------------------*/
 /* USER CODE BEGIN Application */
+
+/**
+ * @brief 舵机任务入口。ServoApp_Task() 内部是阻塞串口，所以单独一个任务、低优先级。
+ */
+static void ServoTaskEntry(void *argument)
+{
+  (void)argument;
+  for (;;)
+  {
+    ServoApp_Task();     /* 目标没变时直接返回，不占总线 */
+    osDelay(10);
+  }
+}
+
+/**
+ * @brief 循迹任务入口。StartLineTask() 是 void(void) 且内部自己死循环，
+ *        这里只是把签名适配成 osThreadNew 要的 void(void*)。
+ */
+static void LineTaskEntry(void *argument)
+{
+  (void)argument;
+  StartLineTask();       /* 内部 lineInit + lineClear + 死循环，不会返回 */
+}
 
 /* USER CODE END Application */
 

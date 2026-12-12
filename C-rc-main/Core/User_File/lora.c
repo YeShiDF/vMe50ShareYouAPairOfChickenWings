@@ -35,6 +35,7 @@
 #include <string.h>
 
 #include "cmsis_os2.h"
+#include "log.h"
 #include "usart.h"
 #include "main.h"
 
@@ -77,8 +78,27 @@ lora_t lora_client = {
  * @brief 车端调试输出，走 USART1（板上 CH340 / USB-TTL）
  * @note  只有车端有这个口，所以放在 !IFCTRL（车端）分支里
  */
+/* 调试抓取（2026-12-08）：把模块对每条 AT 指令的应答存进 RAM。
+ * 用调试器读 g_lora_dbg_n / g_lora_dbg 就能看到 lora_init 的每一步有没有被模块接受，
+ * 不用占串口、也不用把应答原路发回给模块（原来那版等于自己跟自己说话）。 */
+char    g_lora_dbg[8][64];      /* 最多记 8 条应答，每条截断到 63 字节 */
+uint8_t g_lora_dbg_n = 0;       /* 实际记了几条 */
+
 void dbg_send(const char *s) {
-    HAL_UART_Transmit(&LOCAL_UART_HANDLE, (const uint8_t *)s, (uint16_t)strlen(s), 200);
+    if (g_lora_dbg_n >= 8) {
+        return;
+    }
+    char *d = g_lora_dbg[g_lora_dbg_n];
+    uint8_t i = 0;
+
+    while (s[i] != '\0' && i < 63) {
+        char c = s[i];
+        /* 回车换行换成 '.'，串口助手/调试器里一行看得清 */
+        d[i] = (c == '\r' || c == '\n') ? '.' : c;
+        i++;
+    }
+    d[i] = '\0';
+    g_lora_dbg_n++;
 }
 
 #else
@@ -160,21 +180,46 @@ void errReport(lora_state_t err) {
  */
 lora_state_t lora_init(void) {
     /* 上电后给模块一点启动时间，太早发 +++ 会被当成业务数据发到空中 */
-    delay(500);
+
+    HAL_Delay(500);
 
     char     msg[64] = {0};
     uint16_t size    = 0;
 
-    /* --- 1. 尝试进入 AT 模式 -------------------------------------------- */
-    HAL_UART_Transmit(lora_local.huart, "+++\r\n", 5, 100);
-    HAL_UARTEx_ReceiveToIdle(lora_local.huart, msg, 64, &size, 1000);
 
-    delay(50);
-    /* 没收到 "Entry" 就再补一次。
-     * 注意：+++ 是"切换"语义，第二次发有可能把模块踢回透传模式，
-     *       所以这里只补一次，且后面各步不依赖它的成败。 */
-    if (strstr(msg, "Entry") == NULL) {
+
+    /* --- 1. 进入 AT 模式（+++ 是"切换"，必须容错两种初始状态） -----------
+     * 手册 5.1.1：发送 +++ 在"传输模式 / AT 命令模式"之间切换，响应 "Entry AT"；
+     *             退出 AT 模式时模块会自动复位。
+     * 关键：模块是独立供电的，**MCU 复位不会把它重置**。所以进入 lora_init 时
+     * 模块可能在传输模式，也可能已经停在 AT 模式（上一次没配完就复位了）。
+     * 如果盲目发 +++，正好把它从 AT 模式踢回传输模式，后面 5 条 AT 指令就全被
+     * 当成业务数据发到空中 —— 表现就是"模块一声不吭"。
+     *
+     * 所以按这个顺序探：
+     *   a) 发 AT：回 OK 说明已经在 AT 模式，直接用
+     *   b) 不回 OK：发 +++，等 "Entry AT"
+     *   c) 还没有：再发一次 +++（把可能被误切出去的状态切回来）
+     * 每一步的应答都进 dbg_send（现在记在 g_lora_dbg 里，可用调试器直接看）。
+     */
+    memset(msg, 0, sizeof(msg));
+    HAL_UART_Transmit(lora_local.huart, "AT\r\n", 4, 100);
+    HAL_UARTEx_ReceiveToIdle(lora_local.huart, msg, 64, &size, 300);
+    logInfo(msg);                     /* 第 1 条：探活结果 */
+
+    if (strstr(msg, "OK") == NULL) {
+        memset(msg, 0, sizeof(msg));
         HAL_UART_Transmit(lora_local.huart, "+++\r\n", 5, 100);
+        HAL_UARTEx_ReceiveToIdle(lora_local.huart, msg, 64, &size, 1000);
+        logInfo(msg);                 /* 第 2 条：第一次 +++ 的应答 */
+
+        if (strstr(msg, "Entry") == NULL) {
+            delay(50);
+            memset(msg, 0, sizeof(msg));
+            HAL_UART_Transmit(lora_local.huart, "+++\r\n", 5, 100);
+            HAL_UARTEx_ReceiveToIdle(lora_local.huart, msg, 64, &size, 1000);
+            logInfo(msg);             /* 第 3 条：第二次 +++ 的应答 */
+        }
     }
     delay(50);
 
@@ -184,7 +229,7 @@ lora_state_t lora_init(void) {
     sprintf(b, "AT+LEVEL%d\r\n", LORA_LEVEL);
     HAL_UART_Transmit(lora_local.huart, b, strlen(b), 100);
     HAL_UARTEx_ReceiveToIdle(lora_local.huart, msg, 64, &size, 1000);
-    dbg_send(msg);                      /* 车端能看到模块回的 OK / EEROR */
+    logInfo(msg);                     /* 车端能看到模块回的 OK / EEROR */
 
     /* --- 3. 本机地址（十六进制，高字节在前） ---------------------------- */
     delay(50);
@@ -194,7 +239,7 @@ lora_state_t lora_init(void) {
                                       (uint8_t)(lora_local.mac));
     HAL_UART_Transmit(lora_local.huart, b, strlen(b), 100);
     HAL_UARTEx_ReceiveToIdle(lora_local.huart, msg, 64, &size, 1000);
-    dbg_send(msg);
+    logInfo(msg);
 
     /* --- 4. 信道（十六进制两位数，范围 00~63） -------------------------- */
     delay(50);
@@ -203,7 +248,7 @@ lora_state_t lora_init(void) {
     sprintf(b, "AT+CHANNEL%02x\r\n", lora_local.channel);
     HAL_UART_Transmit(lora_local.huart, b, strlen(b), 100);
     HAL_UARTEx_ReceiveToIdle(lora_local.huart, msg, 64, &size, 1000);
-    dbg_send(msg);
+    logInfo(msg);
 
     /* --- 5. 定点传输模式 ------------------------------------------------
      * 改 LORA_MODE 时记得同步这里的字符串，当前写死为 1 */
@@ -211,14 +256,14 @@ lora_state_t lora_init(void) {
     memset(msg, 0, sizeof(msg));
     HAL_UART_Transmit(lora_local.huart, "AT+MODE1\r\n", 10, 100);
     HAL_UARTEx_ReceiveToIdle(lora_local.huart, msg, 64, &size, 1000);
-    dbg_send(msg);
+    logInfo(msg);
 
     /* --- 6. 复位，让前面的参数生效 -------------------------------------- */
     delay(50);
     memset(msg, 0, sizeof(msg));
     HAL_UART_Transmit(lora_local.huart, "AT+RESET\r\n", 10, 100);
     HAL_UARTEx_ReceiveToIdle(lora_local.huart, msg, 64, &size, 1000);
-    dbg_send(msg);
+    logInfo(msg);
 
     /* --- 7. 等模块重启完再挂接收 ----------------------------------------
      * 复位后模块会吐启动横幅，挂太早会把横幅当成用户数据 */

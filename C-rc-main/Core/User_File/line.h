@@ -20,7 +20,7 @@
 #define LINE_LL_PORT GPIOA
 #define LINE_LL_PIN GPIO_PIN_11
 #define LINE_LM_PORT GPIOA
-#define LINE_LM_PIN GPIO_PIN_12
+#define LINE_LM_PIN GPIO_PIN_10
 #define LINE_RM_PORT GPIOB
 #define LINE_RM_PIN GPIO_PIN_13
 #define LINE_RR_PORT GPIOB
@@ -74,5 +74,21 @@ typedef struct  {
 } line_t;
 
 #define MAX_OPERATOR_SIZE 20
+
+/* ==========================================================================
+ * 对外接口
+ * --------------------------------------------------------------------------
+ * 以前这些全都没有声明，调用处靠"隐式声明"过编译（只报 warning），
+ * 但隐式声明会假设返回 int、参数不定，一旦签名对不上就是未定义行为。
+ * 这里补全，顺便让 freertos.c 里 StartLineTask 的调用不再是隐式声明。
+ * ========================================================================== */
+void        lineInit(void);
+void        lineSchedule(void);
+void        lineOperate(void);
+void        lineSimpleFollow(void);
+linetype_t  lineTypeDetect(void);
+void        lineAddOperator(action_t action);
+void        lineWake(void);
+void        StartLineTask(void);
 
 #endif //C_RC_MAIN_LINE_H

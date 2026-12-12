@@ -2,6 +2,7 @@
 #ifndef CONTROLLER_H
 #define CONTROLLER_H
 #include "lora.h"
+#include "log.h"
 typedef struct {
     GPIO_TypeDef *port;
     uint16_t pin;
@@ -36,11 +37,16 @@ typedef enum {
     arm3,
     arm4,
     armStick,
+    motionStick,
 }triggerType_t;
 
 #define STICK_ADC_HANDLE &hadc1
-#define BTN_NUM 7//目前只用到6按钮+1摇杆按钮，后续要加需改动
-#define DATAPAC_LEN 8
+#define BTN_NUM 8//目前只用到6按钮+2摇杆按钮，后续要加需改动
+/* 整帧长度：包头(1) + 长度(1) + 序号(2) + 数据(4) + 校验(1) = 9
+ * ★ 必须和车端 cmd.h 里写的帧格式一致。原来是 8（漏了序号），
+ *   车端 pacDivide() 会把 data[0] 解析成 vy 而不是 TYPE，
+ *   cmdExecute 第一句 `if (data[0] != 0x10) return;` 就把每一帧都丢了。 */
+#define DATAPAC_LEN 9
 #define MAX_SPD 100
 extern DMA_HandleTypeDef hdma_adc1;
 

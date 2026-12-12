@@ -25,10 +25,31 @@
 extern "C" {
 #endif
 
+#include "log.h"
+
 #define DATA_PAC_HEAD       0x91
 
 /* 运动帧的 TYPE，数据区 4 字节：TYPE | vx(int8) | vy(int8) | AUX */
 #define CMD_TYPE_MOTION     0x10
+
+/* 运行模式。由遥控的 AUX 按键轮换，其它模块（循迹、机械臂）用它判断
+ * 现在该不该接管底盘。 */
+typedef enum {
+    CMD_MODE_STBY   = 0,    /* 待机：不动，等第一次按键 */
+    CMD_MODE_AUTO   = 1,    /* 自动：循迹接管 */
+    CMD_MODE_REMOTE = 2,    /* 遥控：摇杆接管 */
+} cmd_mode_t;
+
+typedef enum {
+    Heart_Beat_Normal,
+    Heart_Beat_Lost,
+}Cmd_Heart_Beat_Stat_t;
+
+
+/**
+ * @brief 取当前模式（供循迹等模块判断控制权）
+ */
+cmd_mode_t cmdGetMode(void);
 
 /* 多久没收到新帧就判定失联（毫秒） */
 #define CMD_TIMEOUT_MS      400
@@ -48,7 +69,7 @@ int cmdInit(void);
  * @brief  任务入口。一般不用直接调，由 cmdInit() 创建
  */
 void StartTaskCmdRx(void *argument);
-
+void StartTaskCmdHeartBeat(void *argument);
 #ifdef __cplusplus
 }
 #endif

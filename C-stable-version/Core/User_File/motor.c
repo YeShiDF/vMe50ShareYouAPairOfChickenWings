@@ -106,7 +106,11 @@ void Motor_SetDuty(Motor_t *m, int16_t duty)//限幅，正转反转滑行，改�
         /* 反转：IN2=1。此时 IN1=1 是"刹车"、IN1=0 才是"反转"，所以要反着算：
          *   duty=-100  -> CCR=90%  -> 90% 时间刹车 + 10% 时间反转 -> 净 10% 反转
          *   duty=-1000 -> CCR=0    -> 全程反转
-         * 这就是常说的 locked anti-phase 驱动。 */
+         * 这就是常说的 locked anti-phase 驱动。
+         *
+         * 2026-12-07 实测确认这套对 AT8236 是**正确**的：把 CCR 改成 |duty| 之后，
+         * duty=-1000 → CCR=满 → IN1 恒高 + IN2 高 = 刹车，轮子直接被锁死（rpm=0）。
+         * 所以不要改成"方向+幅度"。 */
         HAL_GPIO_WritePin(m->dir_port, m->dir_pin, GPIO_PIN_SET);
         __HAL_TIM_SET_COMPARE(m->htim, m->channel,
                               (uint32_t)(MOTOR_DUTY_MAX + duty) * span / MOTOR_DUTY_MAX);

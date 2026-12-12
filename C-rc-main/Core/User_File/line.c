@@ -3,8 +3,20 @@
 #include "cmsis_os2.h"
 #include "gpio.h"
 #include "freertos_os2.h"
+#include "cmd.h"        /* cmdGetMode()：判断当前是不是"自动"模式 */
 
-extern line_t line[5];
+/* 五路循迹传感器的引脚表。
+ * 原来这里只有 extern、全工程没人定义，链接直接报
+ *   undefined reference to `line'
+ * 顺序必须和 line_num_t 一致：LL, LM, M, RM, RR。
+ * stat 初值给 white（白底），lineInit() 里会再读一遍真实值。 */
+line_t line[5] = {
+    { white, LL, LINE_LL_PORT, LINE_LL_PIN },
+    { white, LM, LINE_LM_PORT, LINE_LM_PIN },
+    { white, M,  LINE_M_PORT,  LINE_M_PIN  },
+    { white, RM, LINE_RM_PORT, LINE_RM_PIN },
+    { white, RR, LINE_RR_PORT, LINE_RR_PIN },
+};
 int err = 0;
 
 static int errGet();
@@ -294,8 +306,24 @@ void StartLineTask() {
     lineInit();
     lineClear();
     lineSchedule();
+
+    /* 只有"自动"模式才允许循迹接管底盘。
+     * 原来是无条件 lineOperate()，导致一上电循迹就开始自己跑，
+     * 遥控（cmdRx）发什么都会被它盖掉 —— 车根本不听摇杆。
+     * 离开自动模式的那一刻主动停一次车，别让上一次的速度留着。 */
+    int was_auto = 0;
+
     for (;;) {
-        lineOperate();
-        osDelay(10);
+        if (cmdGetMode() == CMD_MODE_AUTO) {
+            was_auto = 1;
+            lineOperate();
+            osDelay(10);
+        } else {
+            if (was_auto) {
+                was_auto = 0;
+                chassisSetVelocity(0, 0, 0);
+            }
+            osDelay(20);
+        }
     }
 }

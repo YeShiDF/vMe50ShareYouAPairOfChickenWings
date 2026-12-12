@@ -39,9 +39,10 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
     /* 只处理本机 LoRa 挂的那个串口，其它串口的数据一概不碰 */
     if (huart == lora_local.huart) {
         /* 1. 把刚收到的 1 字节交给业务任务（不等待，队列满就丢） */
-        osMessageQueuePut(cmdQueueHandle, &rxBit, 0, 0);
 
         /* 2. 重新武装接收，否则下一字节不会产生回调 */
         lora_receive();
     }
 }
+
+

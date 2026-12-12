@@ -26,13 +26,15 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include <math.h>
+
 #include "chassis.h"
 #include "encoder.h"
 #include "motor.h"
 #include "arm.h"
 #include "lora.h"
 #include "servo_app.h"
-
+#include "log.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -96,6 +98,8 @@ int main(void)
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
+
+
   MX_GPIO_Init();
   MX_DMA_Init();
   MX_TIM1_Init();
@@ -108,12 +112,31 @@ int main(void)
   MX_UART5_Init();
   MX_USART3_UART_Init();
   /* USER CODE BEGIN 2 */
-  Encoder_InitAll();       /* 先开编码器，对齐"上一拍计数" */
+
+  logInfo("Sys:Initializing");
+
+
+  Encoder_InitAll();/* 先开编码器，对齐"上一拍计数" */
+  logInfo("Sys:Encoder Initialized");
+
   Motor_InitAll();         /* 配方向脚 + 启动四路 PWM + 装 PID */
+  logInfo("Sys:Motor Initialized");
+
   chassisInit();
-  Arm_Init();
+  logInfo("Sys:Chassis Initialized");
+
   ServoApp_Init(&huart3);  /* 会阻塞几百 ms（总线有超时等待），必须在调度器启动前 */
-  lora_init();
+  logInfo("Sys:Servo App Initialized");
+
+  Arm_Init();              /* 必须在 ServoApp_Init 之后：它要读舵机当前角度对齐关节 */
+  logInfo("Sys:Arm Initialized");
+
+  lora_init();             /* 里面 delay(500) + 一串 AT 指令，最后会挂上第一帧接收 */
+  logInfo("Sys:Lora Initialized");
+
+  logInfo("Sys: Initialization Complete ");
+
+  logInfo("Sys:Into Standby Mode");
   /* USER CODE END 2 */
 
   /* Init scheduler */

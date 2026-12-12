@@ -48,7 +48,11 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-
+stick_t volatile stick[2] = {
+  {GPIOA,GPIO_PIN_0,0,GPIOA,GPIO_PIN_1,0,},
+  {GPIOA,GPIO_PIN_2,0,GPIOA,GPIO_PIN_3,0,},
+};
+uint16_t databuf[4] = {0};
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -60,7 +64,6 @@ void MX_FREERTOS_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-uint32_t v = 0;
 /* USER CODE END 0 */
 
 /**
@@ -97,11 +100,7 @@ int main(void)
   MX_USART3_UART_Init();
   MX_ADC1_Init();
   /* USER CODE BEGIN 2 */
-  stickInit();    /* 校准 + 启动 ADC1 循环 DMA，之后由 stickScanTask 周期读取 */
-  while (1) {
-    updateStickAdc();
-    v = stick[0].horizontalStat;
-  }
+  stickInit();
   /* USER CODE END 2 */
 
   /* Init scheduler */

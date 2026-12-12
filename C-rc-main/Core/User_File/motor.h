@@ -17,8 +17,13 @@
  * 注意：AT8236 没有 STBY 脚，不需要"总使能"
  * ------------------------------------------ */
 
-/* IN2（方向脚）：M1~M4 = PC0 / PC1 / PC2 / PC3
- * IN1（PWM）由 motor.c 里的电机表指定：TIM8_CH1~CH4（PC6~PC9） */
+/* IN2（方向脚）：M1~M4 = PA10 / PC1 / PC2 / PC3
+ * IN1（PWM）由 motor.c 里的电机表指定：TIM8_CH1~CH4（PC6~PC9）
+ *
+ * ★ M1 是 PA10，不是 PC0！（2026-12-07 实测确认，硬件原理图改过）
+ *   写成 PC0 的症状：PC0 有 3.3V 输出，但 AT8236 的 IN2 一直是悬空低电平
+ *   → 右前只能正转、不能反转，闭环一进反转就顶死。
+ *   不要再改回 GPIOC/PC0。 */
 #define MTR1_DIR_PORT   GPIOA
 #define MTR1_DIR_PIN    GPIO_PIN_10
 #define MTR2_DIR_PORT   GPIOC

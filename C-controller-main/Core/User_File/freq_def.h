@@ -6,7 +6,7 @@
 #define delay(ms) HAL_Delay(ms)
 #endif
 
-#ifndef read()
+#ifndef read
 #define read(port,pin) HAL_GPIO_ReadPin(port,pin)
 #endif
 

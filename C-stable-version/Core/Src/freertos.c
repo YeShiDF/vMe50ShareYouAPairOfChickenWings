@@ -25,7 +25,8 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "motor_full_test.h"        /* 全速测试任务（Core/Src/motor_full_test.c） */
+#include "motor_full_test.h"        /* 开环满速测试任务（CHASSIS_BENCH_ENABLE=0 时用） */
+#include "chassis_bench.h"          /* 闭环底盘台架测试（含总开关 CHASSIS_BENCH_ENABLE） */
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -106,6 +107,18 @@ void MX_FREERTOS_Init(void) {
   mtrGetSpdHandle = osThreadNew(StartTaskMtrGetSpd, NULL, &mtrGetSpd_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
+  /* 两个测试任务互斥：它们都要控电机，同时开会互相抢目标（谁最后写谁赢），
+   * 表现成"跑一半突然变成满速"。用同一个开关选择：
+   *   chassis_bench.h 的 CHASSIS_BENCH_ENABLE = 1  -> 闭环台架测试
+   *   = 0                                          -> 原来的开环满速测试 */
+#if CHASSIS_BENCH_ENABLE
+  static const osThreadAttr_t bench_attr = {
+      .name       = "chassisBench",
+      .stack_size = 384 * 4,       /* 1.5 KB：里面要 printf，栈不能省 */
+      .priority   = (osPriority_t) osPriorityNormal,
+  };
+  osThreadNew(ChassisBench_Task, NULL, &bench_attr);
+#else
   /* 全速测试任务：只负责按节奏给目标，速度环在 mtrGetSpd 里跑。
    * 优先级放低一档，保证 10 ms 的测速/PID 节拍不被它挤掉。
    * 栈 256 字（1 KB）：hold 里没有大数组，够用。 */
@@ -115,6 +128,7 @@ void MX_FREERTOS_Init(void) {
       .priority   = (osPriority_t) osPriorityBelowNormal,
   };
   osThreadNew(MotorFullTest_Task, NULL, &motorFullTest_attr);
+#endif
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */

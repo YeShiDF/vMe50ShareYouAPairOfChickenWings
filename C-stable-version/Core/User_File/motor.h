@@ -17,10 +17,16 @@
  * 注意：AT8236 没有 STBY 脚，不需要"总使能"
  * ------------------------------------------ */
 
-/* IN2（方向脚）：M1~M4 = PC0 / PC1 / PC2 / PC3
- * IN1（PWM）由 motor.c 里的电机表指定：TIM8_CH1~CH4（PC6~PC9） */
-#define MTR1_DIR_PORT   GPIOC
-#define MTR1_DIR_PIN    GPIO_PIN_0
+/* IN2（方向脚）：M1~M4 = PA10 / PC1 / PC2 / PC3
+ * IN1（PWM）由 motor.c 里的电机表指定：TIM8_CH1~CH4（PC6~PC9）
+ *
+ * ★ M1 的方向脚是 PA10，不是 PC0！
+ *   2026-12-07 用户确认硬件原理图改过：右前那一路的 IN2 接到 PA10，
+ *   而代码原来写的是 PC0 —— 结果 PC0 一直输出，AT8236 的 IN2 从没被驱动过，
+ *   表现为"右前只能正转、不能反转"（IN2 悬空为低，IN1 有波就是正转）。
+ *   注意 Motor_PinInit() 会自己开对应端口的时钟，所以只要改这两个宏就行。 */
+#define MTR1_DIR_PORT   GPIOA
+#define MTR1_DIR_PIN    GPIO_PIN_10
 #define MTR2_DIR_PORT   GPIOC
 #define MTR2_DIR_PIN    GPIO_PIN_1
 #define MTR3_DIR_PORT   GPIOC

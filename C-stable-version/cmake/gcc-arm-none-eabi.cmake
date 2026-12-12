@@ -15,10 +15,8 @@ set(CMAKE_LINKER                    ${TOOLCHAIN_PREFIX}g++)
 set(CMAKE_OBJCOPY                   ${TOOLCHAIN_PREFIX}objcopy)
 set(CMAKE_SIZE                      ${TOOLCHAIN_PREFIX}size)
 
-set(CMAKE_EXECUTABLE_SUFFIX_ASM     ".elf")
-set(CMAKE_EXECUTABLE_SUFFIX_C       ".elf")
-set(CMAKE_EXECUTABLE_SUFFIX_CXX     ".elf")
-
+# 产物后缀由 CMakeLists 里的 target 名（xxx.elf）自己带，这里再加一次会得到 xxx.elf.elf
+# set(CMAKE_EXECUTABLE_SUFFIX_C       ".elf")
 set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 
 # MCU specific flags
@@ -40,7 +38,12 @@ set(CMAKE_CXX_FLAGS_RELEASE "-Os -g0")
 set(CMAKE_CXX_FLAGS "${CMAKE_C_FLAGS} -fno-rtti -fno-exceptions -fno-threadsafe-statics")
 
 set(CMAKE_EXE_LINKER_FLAGS "${TARGET_FLAGS}")
-set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -T \"${CMAKE_SOURCE_DIR}/STM32F103xx_FLASH.ld\"")
+# ★ 这里原来还有一行 -T STM32F103xx_FLASH.ld，必须删掉！
+#   CMakeLists.txt 已经用 add_link_options(-T .../STM32F103RCTX_FLASH.ld) 指定了脚本，
+#   两条 -T 会让链接器读两个脚本：第二个（C8T6 的）会追加一组空的 .data/.bss，
+#   于是 _sdata == _edata、_sbss == _ebss，启动代码的"拷贝 .data / 清零 .bss"长度都是 0，
+#   上电后 RAM 全是残留垃圾，一进 Motor_InitAll 就 HardFault。
+#   症状：固件体积比正常小 2 KB，objdump -h 能看到两组 .data/.bss。
 set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} --specs=nano.specs")
 set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-Map=${CMAKE_PROJECT_NAME}.map -Wl,--gc-sections")
 set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--print-memory-usage")

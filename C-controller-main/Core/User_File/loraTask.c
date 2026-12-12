@@ -34,6 +34,7 @@ void StartTaskMainCmd(void *argument) {
     (void)argument;
 
     uint8_t cmd = 0x00;
+    lora_init();
 
     for (;;) {
         cmd = 0x00;

@@ -73,7 +73,7 @@ const osMessageQueueAttr_t cmdQueue_attributes = {
 /* USER CODE END FunctionPrototypes */
 
 void StartDefaultTask(void *argument);
-extern void StartCmdTask(void *argument);
+extern void StartTaskMainCmd(void *argument);
 
 void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
 
@@ -112,7 +112,7 @@ void MX_FREERTOS_Init(void) {
   defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
 
   /* creation of cmd */
-  cmdHandle = osThreadNew(StartCmdTask, NULL, &cmd_attributes);
+  cmdHandle = osThreadNew(StartTaskMainCmd, NULL, &cmd_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
   /* 摇杆扫描 + 遥控主任务 */

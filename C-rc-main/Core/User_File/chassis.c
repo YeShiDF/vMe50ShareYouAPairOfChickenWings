@@ -26,6 +26,23 @@ void chassisClear() {
     chassisUpdate();
 }
 
+/* ---------------------------------------------------------------------------
+ * 每个轮子"往前推"对应的指令极性
+ * ---------------------------------------------------------------------------
+ * motor.c / encoder.c 没有"每路取反"的开关，所以符号统一放在这一层，
+ * 让全车只有一条约定：  spd > 0  ==  这个轮子把车往前推
+ *
+ * 2026-12-07 实测（逐路 60% 占空比，看四个轮子各自往哪转）：
+ *   索引 0 右前、1 右后：正占空比 → 轮子往后转   → 取 -1
+ *   索引 2 左前、3 左后：正占空比 → 轮子往前转   → 取 +1
+ *
+ * 换电机、对调电机线、重接编码器之后要重新标定：四路给同一个正指令，
+ * 看哪两个轮子倒着转，就把那两个索引的符号翻过来。
+ * ------------------------------------------------------------------------ */
+static inline int wheelDir(int i) {
+    return (i == rightFront || i == rightBack) ? -1 : +1;
+}
+
 static int limitAbs(int n,int *target) {
     if (abs(*target) > n) {
         *target = (*target>0)?n:-n;
@@ -34,11 +51,27 @@ static int limitAbs(int n,int *target) {
 }
 
 static void chassisUpdate() {
+    /* 上一次给每个轮子下发的目标（rpm）。
+     * 为什么要缓存：Motor_SetRpm() 内部会 PID_Reset()。line.c 和 cmd.c 都是
+     * 每 10~20 ms 调一次 chassisSetVelocity()，如果每次都重新下发同样的目标，
+     * 积分会被反复清零，速度环退化成纯比例 —— 算下来目标 300 rpm 只能跑到
+     * 80 rpm 左右，车明显没劲。只在目标真的变化时才下发。 */
+    static float s_last[4] = { 1e9f, 1e9f, 1e9f, 1e9f };
+
     for (int i = 0; i < 4; i++) {
-        int spd = frontSpeed + ((i%2)? -antiClkwiseSpeed : antiClkwiseSpeed)
+        int spd = frontSpeed
+        /* 旋转项：左侧往前、右侧往后。以前写 (i%2) 是按"0=左前、1=右前"的老假设排的，
+           实际 0/1 在右侧、2/3 在左侧，所以要按左右判断，不能按奇偶。 */
+        + ((i==leftFront || i == leftBack) ? antiClkwiseSpeed : -antiClkwiseSpeed)
+        /* 横移项：麦轮 X 型，右前和左后同向、左前和右后同向 */
         + ((i==rightFront || i == leftBack)?leftSpeed:-leftSpeed);
         limitAbs(100,&spd);
-        Motor_SetRpm(i,spd*CHASSIS_MAX_RPM/100.0f);
+
+        float rpm = wheelDir(i) * spd * CHASSIS_MAX_RPM / 100.0f;
+        if (rpm != s_last[i]) {
+            s_last[i] = rpm;
+            Motor_SetRpm(i, rpm);
+        }
     }
 }
 
@@ -113,7 +146,9 @@ void chassisTurn(int antiClkDegree) {//逆时针为正
     while (1) {
         int sum= 0;
         for (int i = 0; i < 4; i++) {
-            sum += ((i%2)?-1:1)*(Motor_GetCount(i) - cnt[i]);
+            /* 用 wheelDir，别用 (i%2)：旋转时左右两侧计数方向相反，
+               乘上各自的方向符号才能真正累加，否则互相抵消、永远退不出去 */
+            sum += wheelDir(i) * (Motor_GetCount(i) - cnt[i]);
         }
         sum = abs(sum) - abs(enc);
         if (sum > 0) break;
@@ -135,7 +170,9 @@ void chassisShortForward() {
     while (1) {
         int sum = 0;
         for (int i = 0; i < 4; i++) {
-            sum += Motor_GetCount(i) - enc[i];
+            /* 右侧是负指令、计数也是负的，必须按 wheelDir 取号，
+               否则四路相加互相抵消，永远到不了 shortFrwdCnts */
+            sum += wheelDir(i) * (Motor_GetCount(i) - enc[i]);
         }
         if (sum > shortFrwdCnts) break;
         osDelay(5);

@@ -1,6 +1,8 @@
 #include "cmd.h"
 
 #include <stdint.h>
+#include <stdio.h>
+
 #include "buffer.h"
 #include "string.h"
 #include "chassis.h"
@@ -12,7 +14,13 @@
  *解析层：解析筛选过的包中指令和参数，将参数发给状态机或队列
  *保活层：每空闲200ms接收一次心跳，如果心跳超时太多说明丢了一帧，超时过久停车
  *
+ *TODO：上电进入待机阶段，按下移动控制摇杆启动自动阶段（巡线+视觉+二段巡线+放机械臂）
+ *思路：接收器按心跳启动但是不停车。接收到摇杆按下启动信号则切换巡线并正常运行，期间如果再次接收到摇杆信号（无论巡线是否结束）都切换遥控模式
+ *note：摇杆按下需要很大力（大概100N），所以不用担心误触
+ *指令执行器在待机阶段和自动阶段都不执行遥控代码，只忙等摇杆启动信号，第一次转自动，第二次转遥控
  */
+
+
 
 static uint8_t readBuf[64] = {};
 
@@ -20,13 +28,20 @@ static uint8_t readBuf[64] = {};
  * 放在这里的好处：换工程/重新生成代码时，不用在 CubeMX 里重新配任务，
  * 只要在 freertos.c 的 USER CODE BEGIN Init 里留一行 cmdInit() 即可。
  * stack_size 的单位是【字节】（CMSIS-RTOS2 约定，CubeMX 写成 128*4 也是字节）。 */
-#define CMD_TASK_STACK_BYTES    1024u
+#define CMD_TASK_STACK_BYTES    (256*4u)
 
-static osThreadId_t s_cmdTask = NULL;
+static osThreadId_t s_cmdRxTask = NULL;
+static osThreadId_t s_cmdHeartBeatTask = NULL;
+
+
+volatile Cmd_Heart_Beat_Stat_t g_cmdHeartBeatStat = Heart_Beat_Normal;
 
 int cmdInit(void)
 {
-    if (s_cmdTask != NULL) return 0;      /* 幂等：重复调用不建第二个任务 */
+
+    if (s_cmdRxTask != NULL || s_cmdHeartBeatTask != NULL) {
+        return 0;
+    }
 
     static const osThreadAttr_t attr = {
         .name       = "cmdRx",
@@ -34,8 +49,23 @@ int cmdInit(void)
         .priority   = (osPriority_t) osPriorityAboveNormal,
     };
 
-    s_cmdTask = osThreadNew(StartTaskCmdRx, NULL, &attr);
-    return (s_cmdTask != NULL) ? 0 : -1;
+    s_cmdRxTask = osThreadNew(StartTaskCmdRx, NULL, &attr);
+
+    static const osThreadAttr_t attr_HeartBeat = {
+        .name = "cmdHeartBeat",
+        .stack_size = CMD_TASK_STACK_BYTES,
+        .priority   = (osPriority_t) osPriorityHigh,
+    };
+
+    s_cmdHeartBeatTask = osThreadNew(StartTaskCmdHeartBeat, NULL, &attr_HeartBeat);
+
+    if (s_cmdRxTask == NULL || s_cmdHeartBeatTask == NULL) {
+        logError("Cmd:Failed to Create Task");
+        return -1;
+    }
+
+    logInfo("Cmd:Tasks Created");
+    return 0;
 }
 
 static int pacGet() {//获取验证后的包，包括包头，帧长，校验位等
@@ -70,60 +100,148 @@ static int pacDivide(uint8_t* data,int len) {//拆分层
     memcpy(data,pac,sizeof(pac)-5);
     return num;
 }
+#define AUX_MODE_BIT 2
 
-static void cmdExecute(uint8_t* data) {
-    if (data[0] == 0x10) {
-        uint8_t c = data[3] & 0b00000011;
-        c = c%3 ? c:0;
-        chassisSetVelocity((int8_t)data[1],(int8_t)data[2],
-            90*(c>0?(c == 2? -1:1):0));
-        //TODO:给机械臂传参
+typedef enum {
+    Standby_Mode,
+    Line_Follow_Mode,
+    Remote_Control_Mode,
+}Car_Motion_Step_t;
+
+static Car_Motion_Step_t step = Standby_Mode;
+
+
+static uint8_t s_aux_prev = 0;
+
+
+static void cmdModeTick(uint8_t aux)
+{
+    if (aux && !s_aux_prev) {
+
+        logInfo("Cmd:Get Mode Cmd");
+
+        if (step == Standby_Mode) {
+
+            step = Remote_Control_Mode;
+
+            logInfo("Cmd: change mode from stby to remote control");
+
+        } else if (step == Line_Follow_Mode) {
+
+            step = Remote_Control_Mode;
+
+            logInfo("Cmd: change mode from autofollow to remote");
+        } else {
+
+            step = Line_Follow_Mode;
+
+            logInfo("Cmd: change mode from remote to autofollow");
+        }
+        chassisSetVelocity(0, 0, 0);
+
     }
+    s_aux_prev = aux;
 }
 
-static int cmdHeartBeat(int if_cmd_rx_cplt) {
-    //计时200ms，有指令传入则重置
-    static uint32_t prev_rx_time = 0;
-    if (!if_cmd_rx_cplt) {
-        if ((int16_t)(HAL_GetTick() - prev_rx_time) > 400) {
-            return 0;
+cmd_mode_t cmdGetMode(void)
+{
+    return (cmd_mode_t)step;
+}
+
+#define MAX_SPEED_REMOTE_MODE 50
+#define GET_REMOTE_MODE_SPEED(perc) ((int8_t)perc * MAX_SPEED_REMOTE_MODE / 100)
+
+static void cmdExecute(uint8_t* data) {
+
+    if (data[0] != CMD_TYPE_MOTION) return;
+
+
+    cmdModeTick((data[3] & (1u << AUX_MODE_BIT)) ? 1u : 0u);
+
+
+    if (step != Remote_Control_Mode) {
+        return;
+    };
+
+    logInfo("Cmd:Chassis Get");
+
+    uint8_t c = data[3] & 0b00000011;
+    c = c%3 ? c:0;
+    chassisSetVelocity(GET_REMOTE_MODE_SPEED(data[1]),
+        GET_REMOTE_MODE_SPEED(data[2]),
+        90*(c>0?(c == 2? -1:1):0));
+
+    uint8_t d[50] = {0};
+    sprintf(d,"Cmd:Chassis set F:%d L:%d",(int8_t)data[1],(int8_t)data[2]);
+    logInfo(d);
+    //TODO：检查底盘
+    //TODO:给机械臂传参
+}
+
+
+//心跳任务，负责按心跳周期检查命令
+//思路：
+/*如果不在遥控模式，则持续等待，不触发失活报告
+ *如果在遥控模式，每个周期忙等rx标志，等到重置，超时触发失活报告和停车
+ */
+/* 最后一次收到有效帧的时刻。
+ * volatile 是必须的：Rx 任务写、心跳任务读。少了它，编译器可以证明这个 static
+ * 变量的地址没有外泄，于是把值缓存在寄存器里跨过 osDelay()/HAL_GetTick() 调用，
+ * 心跳任务就会一直读到旧值（要么永远不报失联，要么第一次就误报）。 */
+static volatile uint32_t g_prev_rx_time = 0;
+
+void StartTaskCmdHeartBeat(void *argument) {
+
+
+    for (;;) {
+        osDelay(20);
+
+        if (step != Remote_Control_Mode) {
+            g_cmdHeartBeatStat = Heart_Beat_Normal;
+            continue;
         }
-        return 1;
+
+        if (HAL_GetTick() - g_prev_rx_time > CMD_TIMEOUT_MS && g_cmdHeartBeatStat == Heart_Beat_Normal) {
+            g_cmdHeartBeatStat = Heart_Beat_Lost;
+
+            logWarn("Cmd:Heart Beat Lost");
+
+            chassisSetVelocity(0, 0, 0);
+        }
     }
-    prev_rx_time = HAL_GetTick();
-    return 1;
 }
 
 void StartTaskCmdRx(void *argument) {//指令接收任务
     (void)argument;  /* osThreadNew 传进来的参数，用不到 */
-    static int linklost = 0;
+
     for (;;) {
-        if (!cmdHeartBeat(0)) {
-            /*TODO:RESET*/
-            //下面只做了简单的停车
-            if (!linklost) {
-                chassisSetVelocity(0,0,0);
-                linklost = 1;
-            }
-            else {
-                linklost = 0;
-            }
-        }
+
+
         int len = pacGet();
-        while (!len) {
+        while (len == 0) {
             osDelay(10);
-            cmdHeartBeat(0);
             len = pacGet();
         }
+
+
         uint8_t pac[32] = {0};
         int num = pacDivide(pac,len);
         if (!cmdIsNew(num)) continue;
+
+        g_prev_rx_time = HAL_GetTick();
+
+        if (g_cmdHeartBeatStat == Heart_Beat_Lost) {
+            g_cmdHeartBeatStat = Heart_Beat_Normal;
+
+            logInfo("Cmd:Heart Beat Reconnect");
+        }
+
         cmdExecute(pac);
-        cmdHeartBeat(1);
+
     }
 }
 /*指令帧构建思路
- * 1byte type(可能有用？)
+ * 1byte type 0x10(可能有用？)
  * + 1byte int vx (100 ~ -100)
  * + 1byte int vy (100 ~ -100)
  * + 1byte aux(0.5byte 机械臂
