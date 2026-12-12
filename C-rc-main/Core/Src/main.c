@@ -31,9 +31,8 @@
 #include "chassis.h"
 #include "encoder.h"
 #include "motor.h"
-#include "arm.h"
+#include "arm_app.h"
 #include "lora.h"
-#include "servo_app.h"
 #include "log.h"
 /* USER CODE END Includes */
 
@@ -125,11 +124,8 @@ int main(void)
   chassisInit();
   logInfo("Sys:Chassis Initialized");
 
-  ServoApp_Init(&huart3);  /* 会阻塞几百 ms（总线有超时等待），必须在调度器启动前 */
-  logInfo("Sys:Servo App Initialized");
-
-  Arm_Init();              /* 必须在 ServoApp_Init 之后：它要读舵机当前角度对齐关节 */
-  logInfo("Sys:Arm Initialized");
+  App_Init(&huart3);       /* 舵机总线 + 建机械臂任务；总线有超时等待，必须在调度器启动前 */
+  logInfo("Sys:Arm App Initialized");
 
   lora_init();             /* 里面 delay(500) + 一串 AT 指令，最后会挂上第一帧接收 */
   logInfo("Sys:Lora Initialized");

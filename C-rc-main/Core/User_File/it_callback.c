@@ -28,6 +28,7 @@
 #include "main.h"
 #include "lora.h"
 #include "buffer.h"
+#include "cmd.h"
 
 /**
  * @brief 串口接收完成回调（DMA 模式和中断模式共用这一个）
@@ -42,6 +43,17 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
         /* 1. 把刚收到的 1 字节交给业务任务（不等待，队列满就丢） */
         bufWriteCmd(&rxBit,1);
         /* 2. 重新武装接收，否则下一字节不会产生回调 */
+        lora_receive();
+
+        cmd_Alive();
+    }
+}
+
+/* 串口出错（ORE/NE/FE 等）时必须重新挂接收。
+ * HAL 在检测到 ORE 时会主动 EndRxTransfer 把 DMA 停掉，然后调到这里；
+ * 不重挂的话一次溢出就永久失聪 —— 表现就是"模块灯在闪、车端一个字节都收不到"。 */
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
+    if (huart == lora_local.huart) {
         lora_receive();
     }
 }

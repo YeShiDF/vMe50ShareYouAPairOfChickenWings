@@ -27,8 +27,8 @@
 /* USER CODE BEGIN Includes */
 #include "cmd.h"          /* 遥控指令接收模块（自带任务创建） */
 #include "line.h"         /* StartLineTask：循迹 */
-#include "servo_app.h"    /* ServoApp_Task：舵机总线刷新（阻塞式，单独开任务） */
 #include "chassis.h"      /* 上电自检用 */
+#include "arm_app.h"      /* App_StartTask：机械臂任务 */
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -67,7 +67,6 @@ const osThreadAttr_t mtrGetSpd_attributes = {
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
-static void ServoTaskEntry(void *argument);
 static void LineTaskEntry(void *argument);
 /* USER CODE END FunctionPrototypes */
 
@@ -86,6 +85,7 @@ void MX_FREERTOS_Init(void) {
   /* 指令接收模块自带任务，这里只调一次初始化。
    * 注意：必须在 osKernelInitialize() 之后（main.c 里就是先 Initialize 再调本函数）。 */
   (void)cmdInit();
+  App_StartTask();   /* 机械臂任务，同样必须在 osKernelInitialize() 之后建 */
   /* USER CODE END Init */
 
   /* USER CODE BEGIN RTOS_MUTEX */
@@ -112,17 +112,6 @@ void MX_FREERTOS_Init(void) {
   mtrGetSpdHandle = osThreadNew(StartTaskMtrGetSpd, NULL, &mtrGetSpd_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
-  /* ---- 舵机总线：必须单独一个任务 --------------------------------------
-   * ServoApp_Task() 内部走 BusServo → BspUart_Send，用的是**阻塞** HAL_UART_Transmit，
-   * 超时给到 800 ms。放进 10 ms 的测速环里会把 PID 节拍直接拖崩，所以单独放这里，
-   * 优先级压到 Low：它慢一点没关系，但不能挡住 mtrGetSpd。 */
-  static const osThreadAttr_t servoTask_attr = {
-      .name       = "servo",
-      .stack_size = 256 * 4,
-      .priority   = (osPriority_t) osPriorityLow,
-  };
-  osThreadNew(ServoTaskEntry, NULL, &servoTask_attr);
-
   /* ---- 循迹：StartLineTask() 是 void(void) 且内部死循环，包一层入口 ---- */
   static const osThreadAttr_t lineTask_attr = {
       .name       = "line",
@@ -170,19 +159,6 @@ void StartDefaultTask(void *argument)
 
 /* Private application code --------------------------------------------------*/
 /* USER CODE BEGIN Application */
-
-/**
- * @brief 舵机任务入口。ServoApp_Task() 内部是阻塞串口，所以单独一个任务、低优先级。
- */
-static void ServoTaskEntry(void *argument)
-{
-  (void)argument;
-  for (;;)
-  {
-    ServoApp_Task();     /* 目标没变时直接返回，不占总线 */
-    osDelay(10);
-  }
-}
 
 /**
  * @brief 循迹任务入口。StartLineTask() 是 void(void) 且内部自己死循环，

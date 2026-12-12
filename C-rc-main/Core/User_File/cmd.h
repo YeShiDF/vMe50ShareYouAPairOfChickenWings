@@ -26,6 +26,7 @@ extern "C" {
 #endif
 
 #include "log.h"
+#include "arm_app.h"
 
 #define DATA_PAC_HEAD       0x91
 
@@ -64,6 +65,8 @@ cmd_mode_t cmdGetMode(void);
  *         幂等：重复调用不会创建第二个任务。
  */
 int cmdInit(void);
+
+void cmd_Alive();
 
 /**
  * @brief  任务入口。一般不用直接调，由 cmdInit() 创建

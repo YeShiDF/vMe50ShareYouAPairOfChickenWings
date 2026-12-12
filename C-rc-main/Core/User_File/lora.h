@@ -114,6 +114,7 @@ typedef enum {
 
 /* ---------------------------- 对外接口 ---------------------------------- */
 extern lora_t lora_client, lora_local;
+extern volatile int g_Lora_Rx_Alive_Flag;
 
 /**
  * @brief  初始化模块：进 AT → 逐条配置 → 复位 → 挂接收

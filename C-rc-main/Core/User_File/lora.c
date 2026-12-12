@@ -286,7 +286,13 @@ lora_state_t lora_init(void) {
  *   有 hdma_rx → DMA 搬 1 字节，CPU 不参与
  *   没有 DMA   → 中断接收（要求该 USART 的 NVIC 已使能）
  */
+
+
+
 lora_state_t lora_receive(void) {
+
+
+
     if (lora_local.hdma_rx == NULL) {
         /* 中断方式：CubeMX 里必须打开该 USART 的全局中断，否则永远收不到 */
         if (HAL_UART_Receive_IT(lora_local.huart, &rxBit, 1) != HAL_OK) {

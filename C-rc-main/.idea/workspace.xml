@@ -18,7 +18,9 @@
     <option name="reloaded" value="true" />
   </component>
   <component name="CMakeRunConfigurationManager">
-    <generated />
+    <generated>
+      <config projectName="C-rc-main" targetName="C-rc-main.elf" />
+    </generated>
   </component>
   <component name="CMakeSettings">
     <configurations>
@@ -27,22 +29,16 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="c39f339f-854e-47d8-8d0b-ceac3db1f4ff" name="更改" comment="">
-      <change afterPath="$PROJECT_DIR$/../C-controller-main/Core/User_File/log.c" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/../C-controller-main/Core/User_File/log.h" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/Core/User_File/log.c" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/Core/User_File/log.h" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/Core/User_File/arm_app.c" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/Core/User_File/arm_app.h" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/Core/User_File/arm_cmd_queue.c" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/Core/User_File/arm_cmd_queue.h" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/Core/User_File/servo.c" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/Core/User_File/servo.h" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/../C-controller-main/C-controller-main.ioc" beforeDir="false" afterPath="$PROJECT_DIR$/../C-controller-main/C-controller-main.ioc" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/../C-controller-main/CMakeLists.txt" beforeDir="false" afterPath="$PROJECT_DIR$/../C-controller-main/CMakeLists.txt" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/../C-controller-main/Core/Inc/FreeRTOSConfig.h" beforeDir="false" afterPath="$PROJECT_DIR$/../C-controller-main/Core/Inc/FreeRTOSConfig.h" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/../C-controller-main/Core/Src/freertos.c" beforeDir="false" afterPath="$PROJECT_DIR$/../C-controller-main/Core/Src/freertos.c" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/../C-controller-main/Core/Src/main.c" beforeDir="false" afterPath="$PROJECT_DIR$/../C-controller-main/Core/Src/main.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/../C-controller-main/Core/Src/gpio.c" beforeDir="false" afterPath="$PROJECT_DIR$/../C-controller-main/Core/Src/gpio.c" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/../C-controller-main/Core/User_File/controller.c" beforeDir="false" afterPath="$PROJECT_DIR$/../C-controller-main/Core/User_File/controller.c" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/../C-controller-main/Core/User_File/controller.h" beforeDir="false" afterPath="$PROJECT_DIR$/../C-controller-main/Core/User_File/controller.h" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/../C-controller-main/Core/User_File/freq_def.h" beforeDir="false" afterPath="$PROJECT_DIR$/../C-controller-main/Core/User_File/freq_def.h" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/../C-controller-main/Core/User_File/it_callback.c" beforeDir="false" afterPath="$PROJECT_DIR$/../C-controller-main/Core/User_File/it_callback.c" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/../C-controller-main/Core/User_File/lora.c" beforeDir="false" afterPath="$PROJECT_DIR$/../C-controller-main/Core/User_File/lora.c" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/../C-controller-main/Core/User_File/lora.h" beforeDir="false" afterPath="$PROJECT_DIR$/../C-controller-main/Core/User_File/lora.h" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/../C-controller-main/Core/User_File/loraTask.c" beforeDir="false" afterPath="$PROJECT_DIR$/../C-controller-main/Core/User_File/loraTask.c" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/../C-controller-main/Drivers/CMSIS/Device/ST/STM32F1xx/Include/stm32f103xb.h" beforeDir="false" afterPath="$PROJECT_DIR$/../C-controller-main/Drivers/CMSIS/Device/ST/STM32F1xx/Include/stm32f103xb.h" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/../C-controller-main/Drivers/CMSIS/Device/ST/STM32F1xx/Include/stm32f1xx.h" beforeDir="false" afterPath="$PROJECT_DIR$/../C-controller-main/Drivers/CMSIS/Device/ST/STM32F1xx/Include/stm32f1xx.h" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/../C-controller-main/Drivers/CMSIS/Device/ST/STM32F1xx/Include/system_stm32f1xx.h" beforeDir="false" afterPath="$PROJECT_DIR$/../C-controller-main/Drivers/CMSIS/Device/ST/STM32F1xx/Include/system_stm32f1xx.h" afterDir="false" />
@@ -125,25 +121,11 @@
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/Src/freertos.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/Src/freertos.c" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/Src/main.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/Src/main.c" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Core/User_File/chassis.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/chassis.c" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Core/User_File/chassis.h" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/chassis.h" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/cmd.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/cmd.c" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/cmd.h" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/cmd.h" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Core/User_File/line.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line.c" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Core/User_File/line.h" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line.h" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Core/User_File/it_callback.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/it_callback.c" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/lora.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/lora.c" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/lora.h" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/lora.h" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Core/User_File/motor.h" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/motor.h" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/../C-stable-version/CMakeLists.txt" beforeDir="false" afterPath="$PROJECT_DIR$/../C-stable-version/CMakeLists.txt" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/../C-stable-version/CMakeLists_template.txt" beforeDir="false" afterPath="$PROJECT_DIR$/../C-stable-version/CMakeLists_template.txt" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/../C-stable-version/Core/Src/freertos.c" beforeDir="false" afterPath="$PROJECT_DIR$/../C-stable-version/Core/Src/freertos.c" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/../C-stable-version/Core/User_File/chassis.c" beforeDir="false" afterPath="$PROJECT_DIR$/../C-stable-version/Core/User_File/chassis.c" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/../C-stable-version/Core/User_File/chassis.h" beforeDir="false" afterPath="$PROJECT_DIR$/../C-stable-version/Core/User_File/chassis.h" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/../C-stable-version/Core/User_File/encoder.c" beforeDir="false" afterPath="$PROJECT_DIR$/../C-stable-version/Core/User_File/encoder.c" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/../C-stable-version/Core/User_File/encoder.h" beforeDir="false" afterPath="$PROJECT_DIR$/../C-stable-version/Core/User_File/encoder.h" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/../C-stable-version/Core/User_File/motor.c" beforeDir="false" afterPath="$PROJECT_DIR$/../C-stable-version/Core/User_File/motor.c" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/../C-stable-version/Core/User_File/motor.h" beforeDir="false" afterPath="$PROJECT_DIR$/../C-stable-version/Core/User_File/motor.h" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/../C-stable-version/cmake/gcc-arm-none-eabi.cmake" beforeDir="false" afterPath="$PROJECT_DIR$/../C-stable-version/cmake/gcc-arm-none-eabi.cmake" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -252,11 +234,6 @@
         <option name="com.jetbrains.cidr.execution.CidrBuildBeforeRunTaskProvider$BuildBeforeRunTask" enabled="true" />
       </method>
     </configuration>
-    <configuration default="true" type="CMakeRunConfiguration" factoryName="Application" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false" EMULATE_TERMINAL="false" PASS_PARENT_ENVS_2="true">
-      <method v="2">
-        <option name="com.jetbrains.cidr.execution.CidrBuildBeforeRunTaskProvider$BuildBeforeRunTask" enabled="true" />
-      </method>
-    </configuration>
     <configuration name="main.c" type="CppFileRunConfiguration" factoryName="CppFileRunConfiguration" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false" EMULATE_TERMINAL="false" PASS_PARENT_ENVS_2="true" PROJECT_NAME="C-rc-main" TARGET_NAME="main.c" CONFIG_NAME="main.c">
       <option name="sourceFile" value="Core\Src\main.c" />
       <method v="2">
@@ -272,8 +249,8 @@
       </method>
     </configuration>
     <list>
-      <item itemvalue="C/C++ 文件.main.c" />
       <item itemvalue="CMake 应用程序.C-rc-main.elf" />
+      <item itemvalue="C/C++ 文件.main.c" />
       <item itemvalue="OpenOCD 下载并运行.C-rc-main.elf" />
     </list>
   </component>

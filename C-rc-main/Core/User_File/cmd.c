@@ -7,6 +7,7 @@
 #include "string.h"
 #include "chassis.h"
 #include "cmsis_os2.h"
+#include "lora.h"        /* 接收看门狗：lora_local / lora_receive */
 
 /*构建思路
  *拆分层：拆分序号和指令
@@ -108,7 +109,7 @@ typedef enum {
     Remote_Control_Mode,
 }Car_Motion_Step_t;
 
-static Car_Motion_Step_t step = Standby_Mode;
+static volatile Car_Motion_Step_t step = Standby_Mode;
 
 
 static uint8_t s_aux_prev = 0;
@@ -163,7 +164,6 @@ static void cmdExecute(uint8_t* data) {
         return;
     };
 
-    logInfo("Cmd:Chassis Get");
 
     uint8_t c = data[3] & 0b00000011;
     c = c%3 ? c:0;
@@ -171,13 +171,19 @@ static void cmdExecute(uint8_t* data) {
         GET_REMOTE_MODE_SPEED(data[2]),
         90*(c>0?(c == 2? -1:1):0));
 
-    uint8_t d[50] = {0};
-    sprintf(d,"Cmd:Chassis set F:%d L:%d",(int8_t)data[1],(int8_t)data[2]);
-    logInfo(d);
+    // uint8_t d[50] = {0};
+    // sprintf(d,"Cmd:Chassis set F:%d L:%d",(int8_t)data[1],(int8_t)data[2]);
+    // logInfo(d);
     //TODO：检查底盘
-    //TODO:给机械臂传参
-}
 
+    //TODO:给机械臂传参
+    App_Post(data[3] >> 4);
+
+    uint8_t d[50] = {0};
+    sprintf(d,"Cmd:ARM set %02x",data[3]>>4);
+    logInfo(d);
+}
+//0x00变成底座关了
 
 //心跳任务，负责按心跳周期检查命令
 //思路：
@@ -188,7 +194,15 @@ static void cmdExecute(uint8_t* data) {
  * volatile 是必须的：Rx 任务写、心跳任务读。少了它，编译器可以证明这个 static
  * 变量的地址没有外泄，于是把值缓存在寄存器里跨过 osDelay()/HAL_GetTick() 调用，
  * 心跳任务就会一直读到旧值（要么永远不报失联，要么第一次就误报）。 */
+
 static volatile uint32_t g_prev_rx_time = 0;
+
+void cmd_Alive() {
+    g_prev_rx_time = HAL_GetTick();
+    if (g_cmdHeartBeatStat == Heart_Beat_Lost) g_cmdHeartBeatStat = Heart_Beat_Normal;
+}
+
+
 
 void StartTaskCmdHeartBeat(void *argument) {
 
@@ -219,6 +233,15 @@ void StartTaskCmdRx(void *argument) {//指令接收任务
 
         int len = pacGet();
         while (len == 0) {
+            /* 看门狗：接收链若被意外停掉（DMA 停、状态机卡在非 BUSY_RX），
+             * 每约 500 ms 自己接回来一次，否则会永久收不到 */
+            static int wd = 0;
+            if (++wd >= 50) {
+                wd = 0;
+                if (lora_local.huart->RxState != HAL_UART_STATE_BUSY_RX) {
+                    lora_receive();
+                }
+            }
             osDelay(10);
             len = pacGet();
         }
@@ -228,6 +251,9 @@ void StartTaskCmdRx(void *argument) {//指令接收任务
         int num = pacDivide(pac,len);
         if (!cmdIsNew(num)) continue;
 
+
+        logHex(pac,len);
+
         g_prev_rx_time = HAL_GetTick();
 
         if (g_cmdHeartBeatStat == Heart_Beat_Lost) {
@@ -236,10 +262,14 @@ void StartTaskCmdRx(void *argument) {//指令接收任务
             logInfo("Cmd:Heart Beat Reconnect");
         }
 
+
         cmdExecute(pac);
+
 
     }
 }
+
+
 /*指令帧构建思路
  * 1byte type 0x10(可能有用？)
  * + 1byte int vx (100 ~ -100)

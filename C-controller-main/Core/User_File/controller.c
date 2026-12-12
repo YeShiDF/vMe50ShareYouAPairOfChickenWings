@@ -133,7 +133,7 @@ uint8_t getArmCmd() {
         }
         return (stick[arm].verticalStat - STICK_MIDDLE_VALUE>0?3:4)<<4;
     }
-    return 0;
+    return 0x00;
 }
 
 /* ===========================================================================
@@ -370,7 +370,7 @@ int isBtnPrs(trigger_t *btn) {
  */
 
 /*机械臂指令对照表
- *0x00 空闲
+ *0x00 底座停
  *0x01 0x02 底座左/右对应摇杆横向
  *0x03 0x04 肩抬/肩压 对应摇杆纵向
  *0x05 0x06 肘伸/肘收 对应按钮arm1-2
