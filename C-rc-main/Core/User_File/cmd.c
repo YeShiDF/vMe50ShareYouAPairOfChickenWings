@@ -179,9 +179,9 @@ static void cmdExecute(uint8_t* data) {
     //TODO:给机械臂传参
     App_Post(data[3] >> 4);
 
-    uint8_t d[50] = {0};
-    sprintf(d,"Cmd:ARM set %02x",data[3]>>4);
-    logInfo(d);
+    // uint8_t d[50] = {0};
+    // sprintf(d,"Cmd:ARM set %02x",data[3]>>4);
+    // logInfo(d);
 }
 //0x00变成底座关了
 
@@ -228,6 +228,8 @@ void StartTaskCmdHeartBeat(void *argument) {
 void StartTaskCmdRx(void *argument) {//指令接收任务
     (void)argument;  /* osThreadNew 传进来的参数，用不到 */
 
+    logInfo("Cmd:Rx task started");
+
     for (;;) {
 
 
@@ -239,7 +241,8 @@ void StartTaskCmdRx(void *argument) {//指令接收任务
             if (++wd >= 50) {
                 wd = 0;
                 if (lora_local.huart->RxState != HAL_UART_STATE_BUSY_RX) {
-                    lora_receive();
+                    lora_state_t a =lora_receive();
+                    if (a != normal) logError("Cmd:Lora receive error");
                 }
             }
             osDelay(10);

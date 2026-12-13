@@ -92,6 +92,13 @@ void Motor_SetDuty(Motor_t *m, int16_t duty)//限幅，正转反转滑行，改�
 
     if (duty >  MOTOR_DUTY_MAX) duty =  MOTOR_DUTY_MAX;
     if (duty < -MOTOR_DUTY_MAX) duty = -MOTOR_DUTY_MAX;
+
+    /* 负向按实测比例缩放，消除正反向的效率差异（见 motor.h 里 MOTOR_NEG_SCALE 的说明） */
+    if (duty < 0) {
+        duty = (int16_t)((int32_t)(-duty) * MOTOR_NEG_SCALE / 1000);
+        duty = (int16_t)(-duty);
+    }
+
     m->duty = duty;
 
     /* 千分比换算成 CCR，自动适配当前 ARR，换定时器或改频率都不用动这里 */
@@ -242,11 +249,17 @@ void Motor_SetRpm(uint8_t id, float rpm)
 void Motor_SetRpmPtr(Motor_t *m, float rpm)
 {
     if (m == NULL) return;
-    m->rpm_target = rpm;
 
-    /* 换目标时清掉 PID 状态：否则从 300 rpm 掉到 0 时，
-     * 积分里还存着「该给 300 多千分比」的记忆，会顶住刹车不放 */
-    PID_Reset(&m->speed_pid);
+    /* 只在"起步"或"完全停下"时清积分，平时微调目标不要清。
+     * 原写法每次换目标都清：推摇杆是连续变值的过程（64 -> 63 -> 62 ...），
+     * 摇杆动一格四轮的积分就同时归零 -> 占空比塌一截再爬回来，
+     * 表现就是"轻推摇杆速度掉一下又回升、四个轮子一起"，
+     * 以及起步时两侧看起来不同步（各自按不同增益重新爬）。 */
+    if ((m->rpm_target == 0.0f) != (rpm == 0.0f)) {
+        PID_Reset(&m->speed_pid);
+    }
+
+    m->rpm_target = rpm;
 }
 
 void Motor_SpeedLoop(Motor_t *m, float dt_s)

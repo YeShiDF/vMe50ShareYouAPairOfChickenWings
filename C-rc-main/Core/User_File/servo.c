@@ -4,6 +4,8 @@
 #include "servo.h"
 #include <stdio.h>
 
+#include "log.h"
+
 static UART_HandleTypeDef *s_huart = NULL;
 static uint32_t s_last_tick = 0u;
 
@@ -27,7 +29,12 @@ void Servo_Move(uint8_t id,uint16_t pwm,uint16_t ms) {
     }
 
     n = snprintf(cmd,sizeof(cmd),"#%03uP%04uT%04u!", id, pwm, ms);
-    HAL_UART_Transmit(s_huart, (uint8_t *) cmd, n, 20);
+    HAL_StatusTypeDef st =  HAL_UART_Transmit(s_huart, (uint8_t *) cmd, n, 20);
+
+    char d[20] = {0};
+    sprintf(d,"sv %s -> %d",cmd,(int)st);
+    logInfo(d);
+
     s_last_tick = HAL_GetTick();
 
     while (__HAL_UART_GET_FLAG(s_huart, UART_FLAG_RXNE) != RESET) {

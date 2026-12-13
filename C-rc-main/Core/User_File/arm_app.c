@@ -2,6 +2,7 @@
 #include "servo.h"
 #include "arm_cmd_queue.h"
 #include "cmsis_os2.h"
+#include "log.h"
 
 /* ============================================================
  * 配置区：行程按 2026-12-10 实物实测的 PWM 写
@@ -137,6 +138,7 @@ static void app_loop(void *argument)
 
     for (;;) {
         App_Loop();
+
         osDelay(JOG_MS);
     }
 }
@@ -173,6 +175,8 @@ void App_Loop(void)
     uint8_t code;
 
     while (CmdQueue_Pop(s_q, &code) == 0) {
+
         App_Handle(code);
+
     }
 }
