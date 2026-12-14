@@ -247,8 +247,7 @@ void stickFilter() {
             aver[i] /= STICK_AVER_COUNT_PERIOD_TIME;
             aver[i] /= 2;//量化
             aver[i] *= 2;
-            if (abs(prev[i] - aver[i])>STICK_DEADBAND_MV
-                ) {
+            if (abs(prev[i] - aver[i])>STICK_DEADBAND_MV) {
                 evStickMoved = 1;
                 if (!IF_STICK_LEAVE_MIDDLE_SINGLE_DIRECTION(aver[i])) {
                     aver[i] = STICK_MIDDLE_VALUE;
