@@ -1,0 +1,284 @@
+#include "line_control.h"
+
+#include <stddef.h>
+
+#include "line_config.h"
+
+/* ============================================================================
+ * 一、探测层：位图 -> 线型 / 连续误差
+ * ========================================================================== */
+
+/** 原始线型识别。约定 bit0..4 = LL, LM, M, RM, RR，1 表示黑线。 */
+line_routeType_t routeObserve(const line_frame_t *frame)
+{
+    if (frame == NULL) {
+        return Lost;
+    }
+
+    uint8_t bits = frame->bits & 0x1Fu;
+    if (bits == 0u) {
+        return Lost;
+    }
+
+    uint8_t blackCount = 0;
+    for (uint8_t i = 0; i < 5u; i++) {
+        if ((bits & (uint8_t)(1u << i)) != 0u) {
+            blackCount++;
+        }
+    }
+
+    if (blackCount == 5u) {
+        return Cross;
+    }
+
+    /* 四路黑但中间 M 是白：按宽横线/交叉处理，不能当岔路 */
+    if ((blackCount >= 4u) && ((bits & LINE_BIT_M) == 0u)) {
+        return Cross;
+    }
+
+    /* 左侧三路（或四路）黑、最右 RR 白：左岔路/左直角 */
+    if (((bits & (LINE_BIT_LL | LINE_BIT_LM | LINE_BIT_M)) ==
+         (LINE_BIT_LL | LINE_BIT_LM | LINE_BIT_M)) &&
+        ((bits & LINE_BIT_RR) == 0u)) {
+        return Branch_L;
+    }
+
+    /* 右侧三路（或四路）黑、最左 LL 白：右岔路/右直角 */
+    if (((bits & (LINE_BIT_M | LINE_BIT_RM | LINE_BIT_RR)) ==
+         (LINE_BIT_M | LINE_BIT_RM | LINE_BIT_RR)) &&
+        ((bits & LINE_BIT_LL) == 0u)) {
+        return Branch_R;
+    }
+
+    if (bits == LINE_BIT_M) {
+        return Center;
+    }
+
+    return Guide;
+}
+
+/** 连续误差：LL/LM/RM/RR 权重 +3/+1/-1/-3，范围 -4..+4；正值=线偏左，应左转。 */
+int8_t routeError(const line_frame_t *frame)
+{
+    static const int8_t weight[5] = { 3, 1, 0, -1, -3 };
+    int8_t error = 0;
+
+    if (frame == NULL) {
+        return 0;
+    }
+
+    uint8_t bits = frame->bits & 0x1Fu;
+    for (uint8_t i = 0; i < 5u; i++) {
+        if ((bits & (uint8_t)(1u << i)) != 0u) {
+            error = (int8_t)(error + weight[i]);
+        }
+    }
+    return error;
+}
+
+/* 观测去抖状态 */
+static uint8_t         s_obsInit;
+static uint8_t         s_obsSame;
+static line_routeType_t s_obsCandidate;
+static line_routeType_t s_obsConfirmed;
+
+void lineObserveReset(void)
+{
+    s_obsInit = 0u;
+    s_obsSame = 0u;
+    s_obsCandidate = Lost;
+    s_obsConfirmed = Lost;
+}
+
+void lineObserve(const line_frame_t *frame, line_obs_t *obs)
+{
+    if ((frame == NULL) || (obs == NULL)) {
+        return;
+    }
+
+    line_routeType_t rawKind = routeObserve(frame);
+    line_routeType_t prevConfirmed = s_obsConfirmed;
+
+    if (s_obsInit == 0u) {
+        s_obsInit = 1u;
+        s_obsCandidate = rawKind;
+        s_obsSame = 1u;
+        s_obsConfirmed = rawKind;
+    } else if (rawKind == s_obsCandidate) {
+        if (s_obsSame < 255u) {
+            s_obsSame++;
+        }
+        uint8_t need = (g_lineCfg.confirmFrames == 0u) ? 1u : g_lineCfg.confirmFrames;
+        if (s_obsSame >= need) {
+            s_obsConfirmed = rawKind;
+        }
+    } else {
+        s_obsCandidate = rawKind;
+        s_obsSame = 1u;
+        if (g_lineCfg.confirmFrames <= 1u) {
+            s_obsConfirmed = rawKind;
+        }
+    }
+
+    obs->rawKind = rawKind;
+    obs->kind = s_obsConfirmed;
+    obs->error = routeError(frame);
+    obs->bits = frame->bits;
+    obs->changed = (uint8_t)(s_obsConfirmed != prevConfirmed);
+}
+
+/* ============================================================================
+ * 二、控制层：PD + 随误差降速 + 有界丢线找线
+ * ========================================================================== */
+
+void lineControlStop(line_ctrl_t *ctrl)
+{
+    if (ctrl == NULL) {
+        return;
+    }
+    ctrl->state = LINE_CTRL_STOP;
+}
+
+void lineControlStart(line_ctrl_t *ctrl)
+{
+    if (ctrl == NULL) {
+        return;
+    }
+    ctrl->state = LINE_CTRL_FOLLOW;
+    ctrl->prevError = 0;
+    ctrl->lastErrorDir = (g_lineCfg.searchDefaultDir >= 0) ? 1 : -1;
+    ctrl->gapSinceMs = 0u;
+    ctrl->searchSinceMs = 0u;
+    ctrl->lostEvents = 0u;
+}
+
+static int32_t clampI32(int32_t v, int32_t lo, int32_t hi)
+{
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+static void controlFollow(line_ctrl_t *ctrl, int8_t error, chassis_cmd_t *cmd)
+{
+    int32_t rot = (int32_t)g_lineCfg.kp * (int32_t)error +
+                  (int32_t)g_lineCfg.kd * (int32_t)(error - ctrl->prevError);
+    int32_t absErr = (error < 0) ? -(int32_t)error : (int32_t)error;
+    int32_t speed = (int32_t)g_lineCfg.baseSpeed -
+                    (int32_t)g_lineCfg.speedDropPerErr * absErr;
+    int32_t rotMax = (g_lineCfg.rotateMax > 0) ? g_lineCfg.rotateMax : 0;
+    int32_t spdMin = (g_lineCfg.minSpeed > 0) ? g_lineCfg.minSpeed : 0;
+    int32_t spdMax = (g_lineCfg.maxSpeed >= g_lineCfg.minSpeed)
+                         ? g_lineCfg.maxSpeed : g_lineCfg.minSpeed;
+
+    speed = clampI32(speed, spdMin, spdMax);
+    rot = clampI32(rot, -rotMax, rotMax);
+
+    cmd->front = (int8_t)speed;
+    cmd->lateral = 0;
+    cmd->rotate = (int8_t)rot;
+    ctrl->prevError = error;
+}
+
+line_ctrl_state_t lineControlStep(line_ctrl_t *ctrl, const line_obs_t *obs,
+                                  uint8_t allowSearch, uint8_t allowGap,
+                                  uint32_t nowMs, chassis_cmd_t *cmd)
+{
+    if ((ctrl == NULL) || (obs == NULL) || (cmd == NULL)) {
+        return LINE_CTRL_FAULT;
+    }
+
+    cmd->front = 0;
+    cmd->lateral = 0;
+    cmd->rotate = 0;
+
+    if ((ctrl->state == LINE_CTRL_STOP) || (ctrl->state == LINE_CTRL_FAULT)) {
+        return ctrl->state;
+    }
+
+    /* ---- 虚线间隙：沿当前方向低速直行，看到线立刻恢复 PD，超时转找线/故障 ---- */
+    if (ctrl->state == LINE_CTRL_GAP) {
+        if (obs->kind != Lost) {
+            ctrl->state = LINE_CTRL_FOLLOW;
+            ctrl->prevError = obs->error;
+            controlFollow(ctrl, obs->error, cmd);
+            return ctrl->state;
+        }
+
+        if ((uint32_t)(nowMs - ctrl->gapSinceMs) >= g_lineCfg.gapTimeoutMs) {
+            int8_t dir = (ctrl->lastErrorDir >= 0) ? 1 : -1;
+            if (allowSearch == 0u) {
+                ctrl->state = LINE_CTRL_FAULT;
+                return ctrl->state;
+            }
+            ctrl->state = (dir > 0) ? LINE_CTRL_SEARCH_LEFT : LINE_CTRL_SEARCH_RIGHT;
+            ctrl->searchSinceMs = nowMs;
+            int8_t spd = (g_lineCfg.searchSpeed > 0) ? g_lineCfg.searchSpeed : 0;
+            cmd->front = 0;
+            cmd->rotate = (int8_t)(dir * spd);
+            return ctrl->state;
+        }
+
+        int8_t spd = (g_lineCfg.baseSpeed > 0) ? g_lineCfg.baseSpeed : 0;
+        cmd->front = spd;
+        cmd->rotate = 0;
+        return ctrl->state;
+    }
+
+    /* ---- 找线状态：原地低速转，看到线就回到 FOLLOW，超时停车故障 ---- */
+    if ((ctrl->state == LINE_CTRL_SEARCH_LEFT) ||
+        (ctrl->state == LINE_CTRL_SEARCH_RIGHT)) {
+        if (obs->kind != Lost) {
+            ctrl->state = LINE_CTRL_FOLLOW;
+            ctrl->prevError = obs->error;   /* 找线回来不产生微分冲击 */
+            controlFollow(ctrl, obs->error, cmd);
+            return ctrl->state;
+        }
+
+        if ((uint32_t)(nowMs - ctrl->searchSinceMs) >= g_lineCfg.searchTimeoutMs) {
+            ctrl->state = LINE_CTRL_FAULT;
+            return ctrl->state;
+        }
+
+        int8_t dir = (ctrl->state == LINE_CTRL_SEARCH_LEFT) ? 1 : -1;
+        int8_t spd = (g_lineCfg.searchSpeed > 0) ? g_lineCfg.searchSpeed : 0;
+        cmd->front = 0;
+        cmd->rotate = (int8_t)(dir * spd);
+        return ctrl->state;
+    }
+
+    /* ---- 正常循迹状态 ---- */
+    if (obs->kind == Lost) {
+        ctrl->lostEvents++;
+
+        /* 第二段等允许跨虚线的路段：先直行一小段，不立刻原地转/报错 */
+        if (allowGap != 0u) {
+            ctrl->state = LINE_CTRL_GAP;
+            ctrl->gapSinceMs = nowMs;
+            int8_t spd = (g_lineCfg.baseSpeed > 0) ? g_lineCfg.baseSpeed : 0;
+            cmd->front = spd;
+            cmd->rotate = 0;
+            return ctrl->state;
+        }
+
+        if (allowSearch == 0u) {
+            ctrl->state = LINE_CTRL_FAULT;
+            return ctrl->state;
+        }
+
+        int8_t dir = (ctrl->lastErrorDir >= 0) ? 1 : -1;
+        ctrl->state = (dir > 0) ? LINE_CTRL_SEARCH_LEFT : LINE_CTRL_SEARCH_RIGHT;
+        ctrl->searchSinceMs = nowMs;
+
+        int8_t spd = (g_lineCfg.searchSpeed > 0) ? g_lineCfg.searchSpeed : 0;
+        cmd->front = 0;
+        cmd->rotate = (int8_t)(dir * spd);
+        return ctrl->state;
+    }
+
+    if (obs->error != 0) {
+        ctrl->lastErrorDir = (obs->error > 0) ? 1 : -1;
+    }
+    controlFollow(ctrl, obs->error, cmd);
+    return ctrl->state;
+}

@@ -155,8 +155,8 @@ uint8_t getArmCmd() {
 #define ADC_TASK_STACK     (128 * 4)
 #define CTRL_TASK_STACK    (192 * 4)
 
-#define GET_SPD_HORIZONTAL  clampSpd((stick[motion].horizontalStat - 1600) *100 / 1600 )
-#define GET_SPD_VERTICAL clampSpd((stick[motion].verticalStat - 1600) *100 / 1600 )
+#define GET_SPD_HORIZONTAL  clampSpd((stick[motion].horizontalStat - STICK_MIDDLE_VALUE) *100 / 1600 )
+#define GET_SPD_VERTICAL clampSpd((stick[motion].verticalStat - STICK_MIDDLE_VALUE) *100 / 1600 )
 
 volatile uint8_t evStickMoved = 0;
 volatile uint8_t evBtnPressed = 0;
@@ -249,9 +249,9 @@ void stickFilter() {
             aver[i] *= 2;
             if (abs(prev[i] - aver[i])>STICK_DEADBAND_MV) {
                 evStickMoved = 1;
-                if (!IF_STICK_LEAVE_MIDDLE_SINGLE_DIRECTION(aver[i])) {
-                    aver[i] = STICK_MIDDLE_VALUE;
-                }
+            }
+            if (!IF_STICK_LEAVE_MIDDLE_SINGLE_DIRECTION(aver[i])) {
+                aver[i] = STICK_MIDDLE_VALUE;
             }
             prev[i] = aver[i];
         }

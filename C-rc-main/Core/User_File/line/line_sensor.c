@@ -1,0 +1,59 @@
+#include "line_sensor.h"
+
+#include "line_config.h"
+
+/* 顺序必须和 line_sensor_num_t / bits 位号一致：LL, LM, M, RM, RR */
+line_sensor_t line_sensor[LINE_SENSOR_NUM] = {
+    {LINE_LL_PORT, LINE_LL_PIN, WHITE},
+    {LINE_LM_PORT, LINE_LM_PIN, WHITE},
+    {LINE_M_PORT,  LINE_M_PIN,  WHITE},
+    {LINE_RM_PORT, LINE_RM_PIN, WHITE},
+    {LINE_RR_PORT, LINE_RR_PIN, WHITE},
+};
+
+void lineSensorInit(void)
+{
+    for (uint8_t i = 0; i < LINE_SENSOR_NUM; i++) {
+        (void)sensorRead((line_sensor_num_t)i);
+    }
+}
+
+int sensorRead(line_sensor_num_t sensor_num)
+{
+    if ((uint32_t)sensor_num >= LINE_SENSOR_NUM) {
+        return WHITE;
+    }
+
+    /* 归一化：无论模块输出高有效还是低有效，对外只返回 BLACK / WHITE */
+    uint8_t raw = (HAL_GPIO_ReadPin(line_sensor[sensor_num].port,
+                                    line_sensor[sensor_num].pin) == GPIO_PIN_SET) ? 1u : 0u;
+    if (g_lineCfg.sensorActiveLow != 0u) {
+        raw = (uint8_t)!raw;
+    }
+
+    line_sensor[sensor_num].stat = (raw != 0u) ? BLACK : WHITE;
+    return line_sensor[sensor_num].stat;
+}
+
+uint8_t sensorGetBits(void)
+{
+    uint8_t bits = 0;
+
+    for (uint8_t i = 0; i < LINE_SENSOR_NUM; i++) {
+        if (sensorRead((line_sensor_num_t)i) == BLACK) {
+            bits |= (uint8_t)(1u << i);
+        }
+    }
+    return bits;
+}
+
+void sensorSample(line_frame_t *frame)
+{
+    if (frame == NULL) {
+        return;
+    }
+
+    /* 五路在这里一次读完，后续分类、控制、任务都只使用这一帧 */
+    frame->bits = sensorGetBits();
+    frame->tickMs = HAL_GetTick();
+}

@@ -26,9 +26,10 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "cmd.h"          /* 遥控指令接收模块（自带任务创建） */
-#include "line.h"         /* StartLineTask：循迹 */
+#include "line/line.h"     /* StartLineTask：循迹 */
 #include "chassis.h"      /* 上电自检用 */
 #include "arm_app.h"      /* App_StartTask：机械臂任务 */
+#include "log.h"          /* logInit：DMA 日志任务（USE_DMA_DEBUG=1 时才真正建任务） */
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -86,6 +87,13 @@ void MX_FREERTOS_Init(void) {
    * 注意：必须在 osKernelInitialize() 之后（main.c 里就是先 Initialize 再调本函数）。 */
   (void)cmdInit();
   App_StartTask();   /* 机械臂任务，同样必须在 osKernelInitialize() 之后建 */
+#if USE_DMA_DEBUG
+  /* 日志 DMA 链路：给 huart5 挂 UART5_TX→DMA2_Channel1，并建日志泵任务。
+   * 必须在 osKernelInitialize() 之后（osThreadNew/线程标志都依赖调度器已初始化），
+   * 在 osKernelStart() 之前。启动前 main() 里打的日志此时还在环形缓冲里，
+   * 等屏障任务第一次运行就会被泵出去。USE_DMA_DEBUG=0 时这里整段不编。 */
+  logInit();
+#endif
   /* USER CODE END Init */
 
   /* USER CODE BEGIN RTOS_MUTEX */

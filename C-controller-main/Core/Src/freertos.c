@@ -26,6 +26,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "controller.h"
+#include "log.h"          /* logInit：DMA 日志任务（USE_DMA_DEBUG=1 时才真正建任务） */
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -84,7 +85,12 @@ void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
   */
 void MX_FREERTOS_Init(void) {
   /* USER CODE BEGIN Init */
-
+#if USE_DMA_DEBUG
+  /* 日志 DMA 链路：配置全在 log.h 的 LOG_* 宏里（本板：huart1 / USART1 / DMA1_Channel4，
+   * 句柄和 NVIC 都是 CubeMX 已配好的，logInit 只负责建日志泵任务）。
+   * 必须在 osKernelInitialize() 之后（osThreadNew / 线程标志都依赖调度器已初始化）。 */
+  logInit();
+#endif
   /* USER CODE END Init */
 
   /* USER CODE BEGIN RTOS_MUTEX */

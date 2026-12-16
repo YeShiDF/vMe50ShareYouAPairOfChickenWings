@@ -2,6 +2,8 @@
 #ifndef F103C8TX_CHASSIS_H
 #define F103C8TX_CHASSIS_H
 
+#include <stdint.h>
+
 #include "motor.h"
 
 #define CHASSIS_MAX_RPM 600
@@ -26,17 +28,24 @@ typedef enum {
     antiClockwise = -1,
 } circleDirection_t;//顺时针为正转
 
-void chassisInit();
+void chassisInit(void);
 int chassisSetSpdFront(int perc);
 int chassisAddSpdFront(int perc);
 int chassisSetCircle(int perc);
 int chassisAddCircle(int perc);
 void chassisSetVelocity(int front,int left,int antiClockWise);
 
-//DEBUG func
-void chassisTurn(int antiClkDegree);
-void chassisShortForward();
+/* ---- 自动巡线专用接口 ----------------------------------------------------
+ * chassisSetAutoVelocity：三轴一次原子提交，只在 cmdGetMode()==CMD_MODE_AUTO 时生效；
+ *                         模式切走后迟到的巡线写入会被直接丢弃，不会覆盖遥控指令。
+ * chassisGetTravelCounts：四轮里程按 wheelDir 统一符号后的带符号和，
+ *                         line_motion / mission 只认这一个里程量，不复制方向表。
+ * 旧的阻塞动作 chassisTurn()/chassisShortForward() 已删除，自动路径不再使用。
+ * ------------------------------------------------------------------------ */
+void chassisSetAutoVelocity(int front, int left, int antiClockWise);
+int32_t chassisGetTravelCounts(void);
 
+//DEBUG func
 extern  int lx,ly;
 
 #endif //F103C8TX_CHASSIS_H

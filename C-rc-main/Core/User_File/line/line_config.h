@@ -1,0 +1,76 @@
+#ifndef C_RC_MAIN_LINE_CONFIG_H
+#define C_RC_MAIN_LINE_CONFIG_H
+
+#include <stdint.h>
+
+/* 巡线调试模式：只改 g_lineCfg.debugMode 一项，就能绕开视觉/任务状态机单测某一项。
+ * 所有模式都只在遥控切到 AUTO 时运行；切走/离开 AUTO 立刻停止。 */
+typedef enum {
+    LINE_DBG_FULL = 0,     /* 0 完整流程：选路、循迹、绕圈、等灯、隧道、第二段 */
+    LINE_DBG_MONITOR,      /* 1 只看不动：传感器+视觉快照，电机输出恒 0 */
+    LINE_DBG_FOLLOW,       /* 2 简单巡线：只用 PD 跟线，不认路口/绕圈/视觉 */
+    LINE_DBG_CORNER,       /* 3 巡线+直角：Branch_L/Branch_R 自动原地转，看到中线继续巡线 */
+    LINE_DBG_TURN,         /* 4 原地转：按 debugTurnDir 转 debugTurnMs 后停 */
+    LINE_DBG_FORWARD,      /* 5 直行：按 debugForwardSpeed 走 debugForwardCounts/Ms 后停 */
+    LINE_DBG_TUNNEL,       /* 6 隧道逻辑：只看视觉灯，稳定绿灯后直行 tunnelCounts/Ms 后停 */
+    LINE_DBG_COUNT,
+} line_debug_mode_t;
+
+/* 所有可调参数集中在这里；g_lineCfg 放在 RAM（不是 const），调试器可直接改。 */
+typedef struct {
+    /* ---------------- 传感器与观测 ---------------- */
+    uint8_t  sensorActiveLow;       /* 0：读到高电平=黑线；1：低电平=黑线 */
+    uint8_t  confirmFrames;         /* 线型连续确认帧数；1=不去抖 */
+
+    /* ---------------- 巡线控制（整数百分比，不用浮点） ---------------- */
+    int8_t   baseSpeed;             /* 居中时的基础前进速度 % */
+    int8_t   minSpeed;              /* 大偏差时的最低前进速度 % */
+    int8_t   maxSpeed;              /* 前进速度上限 % */
+    int8_t   kp;                    /* 转向比例：% / 每格误差 */
+    int8_t   kd;                    /* 转向微分：% / 每格误差变化 */
+    int8_t   speedDropPerErr;       /* 每格误差降速 % */
+    int8_t   rotateMax;             /* 转向输出限幅 % */
+    int8_t   searchSpeed;           /* 丢线原地找线速度 % */
+    int8_t   searchDefaultDir;      /* 从未见过偏差就丢线时的找线方向：+1 左，-1 右 */
+    uint16_t gapTimeoutMs;          /* 允许跨虚线时，最多直行多久等下一段线出现 */
+    uint16_t searchTimeoutMs;       /* 找线超时 -> 停车故障 */
+    int8_t   pivotSpeed;            /* 路口/拐角原地转向速度 % */
+    uint16_t pivotTimeoutMs;        /* 原地转向找中线的超时 */
+
+    /* ---------------- 场地与任务流程 ---------------- */
+    int8_t   fieldSide;             /* +1：红方/建筑区在左；-1：蓝方/建筑区在右（镜像） */
+    uint8_t  routeFallback;         /* 视觉一直不给路线时兜底：0=停车，1/2/3=指定路线 */
+    uint16_t routeWaitMs;           /* 起步等待号码牌识别的最长时间 */
+    uint16_t startTimeoutMs;        /* 起步到第一个岔道的最长时间 */
+    uint16_t routeTimeoutMs;        /* 选中路线后到绕圈入口的最长时间 */
+    uint8_t  routeAutoCorner;       /* 1=路线中检测到 Branch_L/R 自动原地转；0=只靠 PD */
+    uint8_t  routeIgnoreCrosses;    /* 路线中忽略前 N 次 Cross（例如顶部汇合线也像十字时填 1） */
+    uint16_t circleTimeoutMs;       /* 绕圈阶段超时 */
+    int8_t   circleExitDir;         /* 绕圈出口方向：0=按 fieldSide 自动；+1 左；-1 右 */
+    uint8_t  circleIgnoreExits;     /* 忽略前 N 次出口分支（1 表示绕一圈后第二次再出） */
+    int32_t  toTunnelCounts;        /* 绕圈出口到隧道等待点的四轮里程和；0=只认 Cross 标记 */
+    uint16_t toTunnelTimeoutMs;     /* 到隧道等待点超时 */
+    uint16_t transferHoldMs;        /* 停稳/等待机械臂的最短保持时间 */
+    uint16_t greenConfirmMs;        /* 绿灯需连续保持的时间，防闪烁 */
+    uint16_t tunnelWaitTimeoutMs;   /* 等灯超时 -> 停车故障 */
+    int8_t   tunnelSpeed;           /* 过隧道直行速度 % */
+    int32_t  tunnelCounts;          /* 过隧道四轮里程和；<=0 改用 tunnelTimeMs */
+    uint16_t tunnelTimeMs;          /* tunnelCounts<=0 时的过隧道时间 */
+    uint16_t tunnelTimeoutMs;       /* 过隧道硬超时 */
+    int32_t  segment2Counts;        /* 隧道后到建筑台四轮里程和；0=只认 Cross 停止标记 */
+    uint16_t segment2TimeoutMs;     /* 第二段循迹超时 */
+
+    /* ---------------- 调试模式参数（debugMode=1..6 时使用） ---------------- */
+    line_debug_mode_t debugMode;    /* 用哪一项调试，见文件顶部枚举 */
+    int8_t   debugTurnDir;          /* LINE_DBG_TURN：+1 左转，-1 右转 */
+    uint16_t debugTurnMs;           /* LINE_DBG_TURN：原地转持续时间 */
+    int8_t   debugForwardSpeed;     /* LINE_DBG_FORWARD：前进速度 % */
+    int32_t  debugForwardCounts;    /* LINE_DBG_FORWARD：目标四轮里程和；0=按 Ms */
+    uint16_t debugForwardMs;        /* debugForwardCounts=0 时的持续时间 */
+    uint16_t debugForwardTimeoutMs; /* LINE_DBG_FORWARD：硬超时 */
+} line_cfg_t;
+
+/* 非 const：放在 RAM 里，调试器运行时可直接改变量调参（一次改一项） */
+extern line_cfg_t g_lineCfg;
+
+#endif // C_RC_MAIN_LINE_CONFIG_H

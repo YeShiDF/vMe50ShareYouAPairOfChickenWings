@@ -34,6 +34,7 @@
 #include "arm_app.h"
 #include "lora.h"
 #include "log.h"
+#include "line/line_sensor.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -66,7 +67,7 @@ void MX_FREERTOS_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-
+int a[5] = {0};
 /* USER CODE END 0 */
 
 /**
@@ -97,8 +98,6 @@ int main(void)
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
-
-
   MX_GPIO_Init();
   MX_DMA_Init();
   MX_TIM1_Init();
@@ -111,6 +110,14 @@ int main(void)
   MX_UART5_Init();
   MX_USART3_UART_Init();
   /* USER CODE BEGIN 2 */
+
+
+  // extern line_sensor_t line_sensor[5];
+  // while (1) {
+  //   for (int i = 0; i < 5; i++) {
+  //     a[i] = HAL_GPIO_ReadPin(line_sensor[i].port, line_sensor[i].pin);
+  //   }
+  // }
 
   logInfo("Sys:Initializing");
 

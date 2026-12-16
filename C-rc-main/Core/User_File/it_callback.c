@@ -29,6 +29,8 @@
 #include "lora.h"
 #include "buffer.h"
 #include "cmd.h"
+#include "vision.h"
+#include "usart.h"
 
 /**
  * @brief 串口接收完成回调（DMA 模式和中断模式共用这一个）
@@ -46,6 +48,9 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
         lora_receive();
 
         cmd_Alive();
+    } else if (huart == &huart2) {
+        /* 视觉模块：只把字节塞进 vision 的环形缓冲并重挂接收，解析在 line 任务里做 */
+        vision_uart_rx_cplt();
     }
 }
 
@@ -55,5 +60,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
     if (huart == lora_local.huart) {
         lora_receive();
+    } else if (huart == &huart2) {
+        vision_uart_error();
     }
 }

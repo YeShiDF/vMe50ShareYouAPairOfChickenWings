@@ -262,6 +262,13 @@ void Motor_SetRpmPtr(Motor_t *m, float rpm)
     m->rpm_target = rpm;
 }
 
+/* 各轮静摩擦前馈（2026-12-15 阶跃响应实测）：
+ * 四颗轮"刚能起动"所需占空比差了一倍（右前 ~290、右后 ~430、左前 ~510、左后 ~585）。
+ * 光靠 PID 积分慢慢攒，左侧会比右侧晚 200 ms 才动 —— 看起来就是"左右启动不一致"。
+ * 这里把摩擦那部分直接前馈掉（数值 = 起动占空比 − 当时的 P 项 230），按目标比例缩放，
+ * 小目标也不会过冲。顺序与 chassis.h 枚举一致：右前 / 右后 / 左前 / 左后。 */
+static const float s_ff[4] = { 0.600f, 0.472f, 1.122f, 1.566f };
+
 void Motor_SpeedLoop(Motor_t *m, float dt_s)
 {
     if (m == NULL || m->enc_id >= ENC_NUM) return;
@@ -270,6 +277,11 @@ void Motor_SpeedLoop(Motor_t *m, float dt_s)
      *   把「目标、实测、时间」交给 PID，把算出来的量写给电机。
      * 算法相关的抗饱和、微分滤波、限幅全部在 pid.c 里。 */
     float out = PID_Update(&m->speed_pid, m->rpm_target, m->rpm, dt_s);
+
+    int idx = (int)(m - g_motor);
+    if (idx >= 0 && idx < MOTOR_NUM) {
+        out += s_ff[idx] * m->rpm_target;      /* 静摩擦前馈 */
+    }
 
     /* 直接写占空比。不走 Motor_Update() 的斜坡，
      * 因为斜坡会额外引入 167 ms 的滞后，PID 会因此振荡 */

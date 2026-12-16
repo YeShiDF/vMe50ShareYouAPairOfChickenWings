@@ -53,6 +53,7 @@ extern DMA_HandleTypeDef hdma_adc1;
 void stickInit();
 void updateStickAdc();
 int isBtnPrs(trigger_t *btn);
+int stickADCCalibration();
 
 /* ---- FreeRTOS 任务 ---- */
 void controllerTaskInit(void);          /* 建任务，osKernelStart() 之前调用一次 */

@@ -109,7 +109,7 @@ typedef enum {
     Remote_Control_Mode,
 }Car_Motion_Step_t;
 
-static volatile Car_Motion_Step_t step = Standby_Mode;
+static volatile Car_Motion_Step_t step = Standby_Mode;//循迹调试改成follow
 
 
 static uint8_t s_aux_prev = 0;
@@ -152,6 +152,29 @@ cmd_mode_t cmdGetMode(void)
 #define MAX_SPEED_REMOTE_MODE 50
 #define GET_REMOTE_MODE_SPEED(perc) ((int8_t)perc * MAX_SPEED_REMOTE_MODE / 100)
 
+/* 机械臂指令只在"变化的那一帧"下发：
+ *   上升沿 0 -> X ：发 X，动作开始
+ *   下降沿 X -> 0 ：发 prev（X），通知对方关闭这个动作
+ *   直接切换 X -> Y：先发 X（下降沿），再发 Y（上升沿）
+ * 按住期间同样的码不再重复发。 */
+static uint8_t s_lastArmCmd = 0x00;
+
+void armCmdConsole(uint8_t cmd)
+{
+    uint8_t prev = s_lastArmCmd;
+
+    if (cmd == prev) return;   /* 没变化 -> 不是边沿，不发 */
+
+    s_lastArmCmd = cmd;
+
+    if (prev != 0x00) {
+        App_Post(prev);        /* 下降沿：把上一条发出去，通知关闭 */
+    }
+    if (cmd != 0x00) {
+        App_Post(cmd);         /* 上升沿：发新指令，开启动作 */
+    }
+}
+
 static void cmdExecute(uint8_t* data) {
 
     if (data[0] != CMD_TYPE_MOTION) return;
@@ -177,7 +200,7 @@ static void cmdExecute(uint8_t* data) {
     //TODO：检查底盘
 
     //TODO:给机械臂传参
-    App_Post(data[3] >> 4);
+    armCmdConsole(data[3]>>4);
 
     // uint8_t d[50] = {0};
     // sprintf(d,"Cmd:ARM set %02x",data[3]>>4);

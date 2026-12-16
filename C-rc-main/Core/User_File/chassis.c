@@ -1,25 +1,25 @@
 #include "chassis.h"
 
 #include <stdlib.h>
+#include <math.h>
 
 #include "cmsis_os2.h"
+#include "FreeRTOS.h"
+#include "task.h"
+
+#include "cmd.h"        /* cmdGetMode()：区分 AUTO 与手动控制权 */
 
 int lx = 150;
 int ly = 150;
 
-static void chassisUpdate();
-int antiClkwiseSpeed,frontSpeed,leftSpeed;
-void chassisInit() {
-    for (int i = 0; i < 4; i++) {
-        Motor_SetRpm(i,0);
-    }
-    antiClkwiseSpeed = 0;
-    frontSpeed = 0;
-    leftSpeed = 0;
-    chassisUpdate();
-}
+static void chassisUpdate(void);
+int antiClkwiseSpeed, frontSpeed, leftSpeed;
 
-void chassisClear() {
+void chassisInit(void)
+{
+    for (int i = 0; i < 4; i++) {
+        Motor_SetRpm(i, 0);
+    }
     antiClkwiseSpeed = 0;
     frontSpeed = 0;
     leftSpeed = 0;
@@ -50,24 +50,54 @@ static int limitAbs(int n,int *target) {
     return *target;
 }
 
-static void chassisUpdate() {
+/* ---------------- 直行纠偏 ------------------------------------------------
+ * 2026-12-16 实测：负载差跟着物理轮子走（换位后大的一侧换边），左右轮机械负载不同，
+ * 纯直行时左右轮速差 10~20%，车往一侧偏。
+ * 这里用左右两组的实际轮速差做慢积分，微调四轮转速目标：
+ *   trim > 0（左快）：左轮目标 −trim，右轮目标 +trim
+ *   （四轮都减 trim 即可：前进时右轮 rpm_target 本来是负的，减 trim 就是更快）
+ * 只在遥控模式的纯直行（有前进、无旋转、无横移）时更新，其它情况迅速回零。 */
+#define STRAIGHT_TRIM_MAX   40.0f   /* 最多修正 ±40 rpm（约满速的 13%） */
+#define STRAIGHT_TRIM_KI    0.05f   /* 每次 chassisUpdate(5Hz) 的积分系数 */
+
+static float s_straightTrim = 0.0f;
+
+static void straightTrimUpdate(void)
+{
+    if (cmdGetMode() == CMD_MODE_REMOTE &&
+        frontSpeed > 0 && leftSpeed == 0 && antiClkwiseSpeed == 0) {
+        float l = (fabsf(g_motor[leftFront].rpm) + fabsf(g_motor[leftBack].rpm)) * 0.5f;
+        float r = (fabsf(g_motor[rightFront].rpm) + fabsf(g_motor[rightBack].rpm)) * 0.5f;
+
+        s_straightTrim += STRAIGHT_TRIM_KI * (l - r);
+        if (s_straightTrim >  STRAIGHT_TRIM_MAX) s_straightTrim =  STRAIGHT_TRIM_MAX;
+        if (s_straightTrim < -STRAIGHT_TRIM_MAX) s_straightTrim = -STRAIGHT_TRIM_MAX;
+    } else {
+        s_straightTrim *= 0.7f;            /* 非直行：快速回零 */
+        if (fabsf(s_straightTrim) < 0.1f) s_straightTrim = 0.0f;
+    }
+}
+
+static void chassisUpdate(void) {
     /* 上一次给每个轮子下发的目标（rpm）。
-     * 为什么要缓存：Motor_SetRpm() 内部会 PID_Reset()。line.c 和 cmd.c 都是
-     * 每 10~20 ms 调一次 chassisSetVelocity()，如果每次都重新下发同样的目标，
-     * 积分会被反复清零，速度环退化成纯比例 —— 算下来目标 300 rpm 只能跑到
-     * 80 rpm 左右，车明显没劲。只在目标真的变化时才下发。 */
+     * 为什么缓存：Motor_SetRpm() 只在起步/停车时清积分；巡线和遥控都以
+     * 10ms 级别下发同样的目标，如果每次都重新写目标没有必要。只在变化时下发。 */
     static float s_last[4] = { 1e9f, 1e9f, 1e9f, 1e9f };
+
+    straightTrimUpdate();
 
     for (int i = 0; i < 4; i++) {
         int spd = frontSpeed
-        /* 旋转项：左侧往前、右侧往后。以前写 (i%2) 是按"0=左前、1=右前"的老假设排的，
-           实际 0/1 在右侧、2/3 在左侧，所以要按左右判断，不能按奇偶。 */
+        /* 旋转项：左侧往前、右侧往后。按实际轮位判断，不能按奇偶。 */
         + ((i==leftFront || i == leftBack) ? antiClkwiseSpeed : -antiClkwiseSpeed)
         /* 横移项：麦轮 X 型，右前和左后同向、左前和右后同向 */
         + ((i==rightFront || i == leftBack)?leftSpeed:-leftSpeed);
         limitAbs(100,&spd);
 
         float rpm = wheelDir(i) * spd * CHASSIS_MAX_RPM / 100.0f;
+        if (cmdGetMode() == CMD_MODE_REMOTE && frontSpeed > 0) {
+            rpm -= s_straightTrim;        /* 直行纠偏 */
+        }
         if (rpm != s_last[i]) {
             s_last[i] = rpm;
             Motor_SetRpm(i, rpm);
@@ -75,107 +105,123 @@ static void chassisUpdate() {
     }
 }
 
+/* 调用者必须已经关中断/持锁，并且已完成模式检查 */
+static void chassisApply(int front, int left, int antiClockwise)
+{
+    frontSpeed = front;
+    leftSpeed = left;
+    antiClkwiseSpeed = antiClockwise;
+    limitAbs(100, &frontSpeed);
+    limitAbs(100, &leftSpeed);
+    limitAbs(100, &antiClkwiseSpeed);
+    chassisUpdate();
+}
+
+/* ---------------- 手动/调试接口：AUTO 模式下拒绝非零写入 ---------------- */
+
 int chassisSetSpdFront(int perc) {
     limitAbs(100,&perc);
-    frontSpeed = perc;
-    chassisUpdate();
-    return frontSpeed;
+    taskENTER_CRITICAL();
+    if (cmdGetMode() != CMD_MODE_AUTO) {
+        frontSpeed = perc;
+        chassisUpdate();
+    }
+    int ret = frontSpeed;
+    taskEXIT_CRITICAL();
+    return ret;
 }
 
 int chassisAddSpdFront(int perc) {
     limitAbs(100,&perc);
-    frontSpeed += perc;
-    limitAbs(100,&frontSpeed);
-    chassisUpdate();
-    return frontSpeed;
+    taskENTER_CRITICAL();
+    if (cmdGetMode() != CMD_MODE_AUTO) {
+        frontSpeed += perc;
+        limitAbs(100,&frontSpeed);
+        chassisUpdate();
+    }
+    int ret = frontSpeed;
+    taskEXIT_CRITICAL();
+    return ret;
 }
 
 int chassisSetSpdLeft(int perc) {
     limitAbs(100,&perc);
-    leftSpeed = perc;
-    chassisUpdate();
-    return leftSpeed;
+    taskENTER_CRITICAL();
+    if (cmdGetMode() != CMD_MODE_AUTO) {
+        leftSpeed = perc;
+        chassisUpdate();
+    }
+    int ret = leftSpeed;
+    taskEXIT_CRITICAL();
+    return ret;
 }
 
 int chassisAddSpdLeft(int perc) {
     limitAbs(100,&perc);
-    leftSpeed += perc;
-    limitAbs(100,&leftSpeed);
-    chassisUpdate();
-    return leftSpeed;
+    taskENTER_CRITICAL();
+    if (cmdGetMode() != CMD_MODE_AUTO) {
+        leftSpeed += perc;
+        limitAbs(100,&leftSpeed);
+        chassisUpdate();
+    }
+    int ret = leftSpeed;
+    taskEXIT_CRITICAL();
+    return ret;
 }
 
 int chassisSetCircle(int perc) {
     limitAbs(100,&perc);
-    antiClkwiseSpeed = perc;
-    chassisUpdate();
-    return antiClkwiseSpeed;
+    taskENTER_CRITICAL();
+    if (cmdGetMode() != CMD_MODE_AUTO) {
+        antiClkwiseSpeed = perc;
+        chassisUpdate();
+    }
+    int ret = antiClkwiseSpeed;
+    taskEXIT_CRITICAL();
+    return ret;
 }
 
 int chassisAddCircle(int perc) {
     limitAbs(100,&perc);
-    antiClkwiseSpeed += perc;
-    limitAbs(100,&antiClkwiseSpeed);
-    chassisUpdate();
-    return antiClkwiseSpeed;
+    taskENTER_CRITICAL();
+    if (cmdGetMode() != CMD_MODE_AUTO) {
+        antiClkwiseSpeed += perc;
+        limitAbs(100,&antiClkwiseSpeed);
+        chassisUpdate();
+    }
+    int ret = antiClkwiseSpeed;
+    taskEXIT_CRITICAL();
+    return ret;
 }
 
+/* 遥控与模式切换用：AUTO 模式下只接受全零（cmdModeTick 切回 AUTO 时就是清零），
+ * 非零指令一律忽略，避免手动任务覆盖巡线。 */
 void chassisSetVelocity(int front,int left,int antiClockwise) {
-    frontSpeed = front;
-    leftSpeed = left;
-    antiClkwiseSpeed = antiClockwise;
-    limitAbs(100,&frontSpeed);
-    limitAbs(100,&leftSpeed);
-    limitAbs(100,&antiClkwiseSpeed);
-    chassisUpdate();
+    taskENTER_CRITICAL();
+    if ((cmdGetMode() != CMD_MODE_AUTO) ||
+        ((front == 0) && (left == 0) && (antiClockwise == 0))) {
+        chassisApply(front, left, antiClockwise);
+    }
+    taskEXIT_CRITICAL();
 }
 
-int angle90enc = 6200;
-
-//直角转弯
-void chassisTurn(int antiClkDegree) {//逆时针为正
-    limitAbs(360,&antiClkDegree);
-    int enc = antiClkDegree* angle90enc / 90;
-    int cnt[4] = {0};
-    for (int i = 0; i < 4; i++) {
-        cnt[i] = Motor_GetCount(i);
+/* 巡线任务唯一写入口：三轴一次提交，模式不是 AUTO 就丢弃这次写。 */
+void chassisSetAutoVelocity(int front, int left, int antiClockwise) {
+    taskENTER_CRITICAL();
+    if (cmdGetMode() == CMD_MODE_AUTO) {
+        chassisApply(front, left, antiClockwise);
     }
-
-    chassisSetSpdFront(0);
-    chassisSetCircle((antiClkDegree>0)?50:-50);
-    while (1) {
-        int sum= 0;
-        for (int i = 0; i < 4; i++) {
-            /* 用 wheelDir，别用 (i%2)：旋转时左右两侧计数方向相反，
-               乘上各自的方向符号才能真正累加，否则互相抵消、永远退不出去 */
-            sum += wheelDir(i) * (Motor_GetCount(i) - cnt[i]);
-        }
-        sum = abs(sum) - abs(enc);
-        if (sum > 0) break;
-        osDelay(2);
-
-    }
-    chassisSetCircle(0);
+    taskEXIT_CRITICAL();
 }
 
-int shortFrwdCnts = 8000;
-void chassisShortForward() {
-    chassisClear();
-    chassisSetSpdFront(20);
-
-    int enc[4] = {0};
+/* 编码器四轮带符号里程和：前进时一般递增；旋转/横移时两侧符号自然相加。
+ * 具体正方向由 wheelDir 标定决定，调用方只比较相对起点 delta 的符号。 */
+int32_t chassisGetTravelCounts(void) {
+    int32_t sum = 0;
+    taskENTER_CRITICAL();
     for (int i = 0; i < 4; i++) {
-        enc[i] = Motor_GetCount(i);
+        sum += (int32_t)wheelDir(i) * Motor_GetCount((uint8_t)i);
     }
-    while (1) {
-        int sum = 0;
-        for (int i = 0; i < 4; i++) {
-            /* 右侧是负指令、计数也是负的，必须按 wheelDir 取号，
-               否则四路相加互相抵消，永远到不了 shortFrwdCnts */
-            sum += wheelDir(i) * (Motor_GetCount(i) - enc[i]);
-        }
-        if (sum > shortFrwdCnts) break;
-        osDelay(5);
-    }
-    chassisClear();
+    taskEXIT_CRITICAL();
+    return sum;
 }

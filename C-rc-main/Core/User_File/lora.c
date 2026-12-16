@@ -28,7 +28,6 @@
  */
 
 #include "lora.h"
-#include "line.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,6 +37,9 @@
 #include "log.h"
 #include "usart.h"
 #include "main.h"
+
+/* lora_init() 在调度器启动前运行，这里用 HAL 阻塞延时；不再依赖 line.h */
+#define delay(x) HAL_Delay(x)
 
 /* ===========================================================================
  * 一、本机 / 对端配置
@@ -192,12 +194,12 @@ lora_state_t lora_init(void) {
     HAL_UART_Transmit(lora_local.huart, "AT\r\n", 4, 100);
     HAL_UARTEx_ReceiveToIdle(lora_local.huart, msg, 64, &size, 1000);
 
-    delay(50);
+    delay(100);
 
     if (strstr(msg, "OK") == NULL) {
         HAL_UART_Transmit(lora_local.huart, "+++\r\n", 5, 100);
     }
-    delay(50);
+    delay(100);
 
     /* --- 2. 速率等级 ---------------------------------------------------- */
     memset(msg, 0, sizeof(msg));
@@ -240,6 +242,11 @@ lora_state_t lora_init(void) {
     HAL_UART_Transmit(lora_local.huart, "AT+RESET\r\n", 10, 100);
     HAL_UARTEx_ReceiveToIdle(lora_local.huart, msg, 64, &size, 1000);
     logInfo(msg);
+
+    if (strstr(msg, "OK") == NULL) {
+        logWarn("Sys:Lora Power_on signal lost");
+    }
+    else logInfo("Sys:Lora Init successful");
 
     /* --- 7. 等模块重启完再挂接收 ----------------------------------------
      * 复位后模块会吐启动横幅，挂太早会把横幅当成用户数据 */
