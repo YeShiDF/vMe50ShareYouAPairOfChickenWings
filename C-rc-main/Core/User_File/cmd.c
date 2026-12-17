@@ -168,11 +168,9 @@ void armCmdConsole(uint8_t cmd)
     s_lastArmCmd = cmd;
 
     if (prev != 0x00) {
-        App_Post(prev);        /* 下降沿：把上一条发出去，通知关闭 */
+        Arm_Post(prev);        /* 下降沿：把上一条发出去（同一码再收到一次 = 停该关节） */
     }
-    if (cmd != 0x00) {
-        App_Post(cmd);         /* 上升沿：发新指令，开启动作 */
-    }
+    Arm_Post(cmd);             /* 新指令，0x00 也要发：arm.c 用 0x00 停底座 */
 }
 
 static void cmdExecute(uint8_t* data) {

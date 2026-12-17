@@ -31,6 +31,7 @@
 #include "cmd.h"
 #include "vision.h"
 #include "usart.h"
+#include "pc_link.h"
 
 /**
  * @brief 串口接收完成回调（DMA 模式和中断模式共用这一个）
@@ -51,6 +52,9 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
     } else if (huart == &huart2) {
         /* 视觉模块：只把字节塞进 vision 的环形缓冲并重挂接收，解析在 line 任务里做 */
         vision_uart_rx_cplt();
+    } else if (huart == &huart5) {
+        /* PC 透传口：塞进 pc_link 环形缓冲并重挂接收 */
+        PcLink_RxCplt();
     }
 }
 
@@ -62,5 +66,7 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
         lora_receive();
     } else if (huart == &huart2) {
         vision_uart_error();
+    } else if (huart == &huart5) {
+        PcLink_Error();
     }
 }

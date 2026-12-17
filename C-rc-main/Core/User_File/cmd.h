@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 #include "log.h"
-#include "arm_app.h"
+#include "arm.h"
 
 #define DATA_PAC_HEAD       0x91
 

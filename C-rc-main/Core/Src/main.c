@@ -31,7 +31,8 @@
 #include "chassis.h"
 #include "encoder.h"
 #include "motor.h"
-#include "arm_app.h"
+#include "arm.h"
+#include "pc_link.h"
 #include "lora.h"
 #include "log.h"
 #include "line/line_sensor.h"
@@ -131,8 +132,9 @@ int main(void)
   chassisInit();
   logInfo("Sys:Chassis Initialized");
 
-  App_Init(&huart3);       /* 舵机总线 + 建机械臂任务；总线有超时等待，必须在调度器启动前 */
-  logInfo("Sys:Arm App Initialized");
+  Arm_Init(&huart3);       /* 舵机总线(USART3) + 指令队列 */
+  PcLink_Init(&huart5);    /* PC 透传口(UART5) 中断接收 */
+  logInfo("Sys:Arm Initialized");
 
   lora_init();             /* 里面 delay(500) + 一串 AT 指令，最后会挂上第一帧接收 */
   logInfo("Sys:Lora Initialized");

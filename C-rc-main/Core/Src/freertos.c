@@ -28,7 +28,8 @@
 #include "cmd.h"          /* 遥控指令接收模块（自带任务创建） */
 #include "line/line.h"     /* StartLineTask：循迹 */
 #include "chassis.h"      /* 上电自检用 */
-#include "arm_app.h"      /* App_StartTask：机械臂任务 */
+#include "arm.h"          /* Arm_Loop：机械臂处理 */
+#include "pc_link.h"      /* PcLink_Loop：PC 透传 */
 #include "log.h"          /* logInit：DMA 日志任务（USE_DMA_DEBUG=1 时才真正建任务） */
 /* USER CODE END Includes */
 
@@ -69,6 +70,7 @@ const osThreadAttr_t mtrGetSpd_attributes = {
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
 static void LineTaskEntry(void *argument);
+static void ArmTaskEntry(void *argument);
 /* USER CODE END FunctionPrototypes */
 
 void StartDefaultTask(void *argument);
@@ -86,7 +88,13 @@ void MX_FREERTOS_Init(void) {
   /* 指令接收模块自带任务，这里只调一次初始化。
    * 注意：必须在 osKernelInitialize() 之后（main.c 里就是先 Initialize 再调本函数）。 */
   (void)cmdInit();
-  App_StartTask();   /* 机械臂任务，同样必须在 osKernelInitialize() 之后建 */
+  /* 机械臂 + PC 透传任务：Arm_Loop/PcLink_Loop 需要周期调用 */
+  static const osThreadAttr_t armTask_attr = {
+      .name       = "arm",
+      .stack_size = 256 * 4,
+      .priority   = (osPriority_t) osPriorityLow,
+  };
+  osThreadNew(ArmTaskEntry, NULL, &armTask_attr);
 #if USE_DMA_DEBUG
   /* 日志 DMA 链路：给 huart5 挂 UART5_TX→DMA2_Channel1，并建日志泵任务。
    * 必须在 osKernelInitialize() 之后（osThreadNew/线程标志都依赖调度器已初始化），
@@ -176,6 +184,18 @@ static void LineTaskEntry(void *argument)
 {
   (void)argument;
   StartLineTask();       /* 内部 lineInit + lineClear + 死循环，不会返回 */
+}
+
+/* 机械臂 + PC 透传任务入口：两个模块都要求"周期调用"的 Loop */
+static void ArmTaskEntry(void *argument)
+{
+  (void)argument;
+  for (;;)
+  {
+    Arm_Loop();          /* 处理指令队列、底座超时、限位检查 */
+    PcLink_Loop();       /* PC( UART5 ) 透传到舵机总线 */
+    osDelay(10);
+  }
 }
 
 /* USER CODE END Application */
