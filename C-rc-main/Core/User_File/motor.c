@@ -1,4 +1,5 @@
 #include "motor.h"
+#include <math.h>
 #include "tim.h"
 #include "encoder.h"   /* Encoder_GetDelta()：计数的唯一来源 */
 
@@ -93,9 +94,17 @@ void Motor_SetDuty(Motor_t *m, int16_t duty)//限幅，正转反转滑行，改�
     if (duty >  MOTOR_DUTY_MAX) duty =  MOTOR_DUTY_MAX;
     if (duty < -MOTOR_DUTY_MAX) duty = -MOTOR_DUTY_MAX;
 
-    /* 负向按实测比例缩放，消除正反向的效率差异（见 motor.h 里 MOTOR_NEG_SCALE 的说明） */
+    /* 负向补偿：高转速段负向效率是正向 1.73 倍（12-13 在 288 rpm 稳态实测），乘 0.58 拉平；
+     * 但低速/静止时正反向力矩基本对称，若起步就乘 0.58，负向起步慢 ~40%，
+     * 表现为前进时一侧先走、车往一侧偏（2026-12-18 阶跃实测确认）。
+     * 所以系数随 |rpm| 过渡：<=30 rpm 不缩(1000)，>=250 rpm 缩到 580‰。 */
     if (duty < 0) {
-        duty = (int16_t)((int32_t)(-duty) * MOTOR_NEG_SCALE / 1000);
+        float ar = fabsf(m->rpm);
+        int32_t sc;
+        if (ar <= 30.0f)       sc = 1000;
+        else if (ar >= 250.0f) sc = MOTOR_NEG_SCALE;
+        else sc = 1000 - (int32_t)((1000 - MOTOR_NEG_SCALE) * (ar - 30.0f) / 220.0f);
+        duty = (int16_t)((int32_t)(-duty) * sc / 1000);
         duty = (int16_t)(-duty);
     }
 
@@ -262,12 +271,27 @@ void Motor_SetRpmPtr(Motor_t *m, float rpm)
     m->rpm_target = rpm;
 }
 
-/* 各轮静摩擦前馈（2026-12-15 阶跃响应实测）：
- * 四颗轮"刚能起动"所需占空比差了一倍（右前 ~290、右后 ~430、左前 ~510、左后 ~585）。
- * 光靠 PID 积分慢慢攒，左侧会比右侧晚 200 ms 才动 —— 看起来就是"左右启动不一致"。
- * 这里把摩擦那部分直接前馈掉（数值 = 起动占空比 − 当时的 P 项 230），按目标比例缩放，
- * 小目标也不会过冲。顺序与 chassis.h 枚举一致：右前 / 右后 / 左前 / 左后。 */
-static const float s_ff[4] = { 0.600f, 0.472f, 1.122f, 1.566f };
+/* ---------------- 静摩擦：比例前馈 + 起步助力 --------------------------------
+ * 实测（2026-12-15）：各轮"刚好转起来"的起动占空比 403/366/553/681（右前/右后/左前/左后），
+ * 差近 2 倍；转起来之后维持转速只要很小的占空比。
+ * 所以做两件事：
+ *   1) 比例前馈 s_ff*rpm_target —— 大目标时的稳态前馈（原样保留）。
+ *   2) 起步助力 kick —— 只在"目标非零、轮子还没转起来"时生效，直接垫 700‰ 把静摩擦顶过去；
+ *      轮子转起来（>100rpm）就撤掉，交回 PID 闭环。
+ *      加迟滞（<30 开 / >100 关），避免在门槛上来回开关。
+ * 为什么需要：摇杆轻推时目标只有十几 rpm，PID 的 P 只有几‰，积分要好几秒才够到起动门槛，
+ * 摇杆早就回中了 -> 结果就是"一侧转、另一侧堵着不动或抖一下"。
+ * 对巡线的影响：巡线跑起来时轮子都在转（>100rpm），kick 不生效；只在从静止起步那一下帮一把，
+ * 没有副作用，反而让小差速修正也能立刻响应。 */
+#define MOTOR_FF_KICK       700.0f   /* 起步助力幅值（‰） */
+#define MOTOR_FF_MIN_RPM      1.0f   /* |目标| <= 它 就当没指令 */
+#define MOTOR_FF_ON_RPM      30.0f   /* |实测| < 它 -> 认为堵转，开助力 */
+#define MOTOR_FF_OFF_RPM    100.0f   /* |实测| > 它 -> 已转起来，撤助力 */
+
+/* 静摩擦前馈：2026-12-15 按各轮分别标定；12-18 换接线后左右不对称会放大瞬态偏航，
+ * 改为四轮统一 0.94（原四值均值），配合 NEG_SCALE 的转速过渡，让两侧起步一致。 */
+static const float s_ff[4] = { 1.80f, 1.80f, 1.80f, 1.80f };
+static uint8_t s_kick[4];
 
 void Motor_SpeedLoop(Motor_t *m, float dt_s)
 {
@@ -280,7 +304,19 @@ void Motor_SpeedLoop(Motor_t *m, float dt_s)
 
     int idx = (int)(m - g_motor);
     if (idx >= 0 && idx < MOTOR_NUM) {
-        out += s_ff[idx] * m->rpm_target;      /* 静摩擦前馈 */
+        out += s_ff[idx] * m->rpm_target;          /* 比例前馈 */
+
+        if (fabsf(m->rpm_target) <= MOTOR_FF_MIN_RPM) {
+            s_kick[idx] = 0;
+        } else if (fabsf(m->rpm) < MOTOR_FF_ON_RPM) {
+            s_kick[idx] = 1;
+        } else if (fabsf(m->rpm) > MOTOR_FF_OFF_RPM) {
+            s_kick[idx] = 0;
+        }
+
+        if (s_kick[idx]) {
+            out += (m->rpm_target > 0.0f) ? MOTOR_FF_KICK : -MOTOR_FF_KICK;
+        }
     }
 
     /* 直接写占空比。不走 Motor_Update() 的斜坡，

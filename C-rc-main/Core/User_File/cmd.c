@@ -188,8 +188,10 @@ static void cmdExecute(uint8_t* data) {
 
     uint8_t c = data[3] & 0b00000011;
     c = c%3 ? c:0;
-    chassisSetVelocity(GET_REMOTE_MODE_SPEED(data[1]),
-        GET_REMOTE_MODE_SPEED(data[2]),
+    /* 摇杆前推 = 车头方向：当前接线/安装下内部 front 与摇杆方向相反，
+     * 所以前后、左右都取反（180° 换向；旋转符号不变）。 */
+    chassisSetVelocity(-GET_REMOTE_MODE_SPEED(data[1]),
+        -GET_REMOTE_MODE_SPEED(data[2]),
         90*(c>0?(c == 2? -1:1):0));
 
     // uint8_t d[50] = {0};

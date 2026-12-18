@@ -64,8 +64,11 @@ static float s_straightTrim = 0.0f;
 
 static void straightTrimUpdate(void)
 {
-    if (cmdGetMode() == CMD_MODE_REMOTE &&
-        frontSpeed > 0 && leftSpeed == 0 && antiClkwiseSpeed == 0) {
+    /* 只在有一定前进速度（>20%）的纯直行里学习纠偏量；
+     * 小摇杆量时不学（否则会把纠偏学歪，轻推时又去压小目标）。
+     * front 符号已按车头方向翻转，正反向都可学（原先前向才能学）。 */
+    if (cmdGetMode() == CMD_MODE_REMOTE && abs(frontSpeed) > 20 &&
+        leftSpeed == 0 && antiClkwiseSpeed == 0) {
         float l = (fabsf(g_motor[leftFront].rpm) + fabsf(g_motor[leftBack].rpm)) * 0.5f;
         float r = (fabsf(g_motor[rightFront].rpm) + fabsf(g_motor[rightBack].rpm)) * 0.5f;
 
@@ -95,8 +98,14 @@ static void chassisUpdate(void) {
         limitAbs(100,&spd);
 
         float rpm = wheelDir(i) * spd * CHASSIS_MAX_RPM / 100.0f;
-        if (cmdGetMode() == CMD_MODE_REMOTE && frontSpeed > 0) {
-            rpm -= s_straightTrim;        /* 直行纠偏 */
+        if (cmdGetMode() == CMD_MODE_REMOTE && frontSpeed != 0) {
+            /* 直行纠偏：纠偏量最多占目标的 25%。
+             * 方向跟着 frontSpeed 符号走（前进/后退都要纠，原来是写死前进）。 */
+            float t   = s_straightTrim;
+            float lim = fabsf(rpm) * 0.25f;
+            if (t >  lim) t =  lim;
+            if (t < -lim) t = -lim;
+            rpm -= (frontSpeed > 0) ? t : -t;
         }
         if (rpm != s_last[i]) {
             s_last[i] = rpm;

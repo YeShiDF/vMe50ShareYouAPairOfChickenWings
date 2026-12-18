@@ -25,16 +25,39 @@ void PcLink_RxCplt(void)
     ring_push(s_rx);
     HAL_UART_Receive_IT(s_pc, &s_rx, 1u);
 }
-/* 由 it_callback.c 的 HAL_UART_ErrorCallback 在 UART5 出错时调用 */
+/* 由 it_callback.c 的 HAL_UART_ErrorCallback 在 UART5 出错时调用。
+ * 2026-12-18 实测：PC 线没插（PD2 悬空读 0）时，921600 下不断 FE/ORE，
+ * HAL 错误分支在 RXNE=0 时不会清 ORE，PcLink_Error 又立刻重挂接收 ->
+ * 中断无限重入（优先级 5 高于时基的 15），uwTick 冻结、整机卡死。
+ * 所以：清 ORE；只有 RX 线为高（真的有对端）才重挂，否则停掉接收中断，
+ * 由 PcLink_Loop 每 10 ms 检查线路，恢复高电平后再重新武装。 */
 void PcLink_Error(void)
 {
-    HAL_UART_Receive_IT(s_pc, &s_rx, 1u);
+    if (s_pc == NULL) return;
+    __HAL_UART_CLEAR_OREFLAG(s_pc);
+
+    if (HAL_GPIO_ReadPin(GPIOD, GPIO_PIN_2) == GPIO_PIN_SET) {
+        if (s_pc->RxState != HAL_UART_STATE_BUSY_RX) {
+            HAL_UART_Receive_IT(s_pc, &s_rx, 1u);
+        }
+    } else {
+        CLEAR_BIT(s_pc->Instance->CR1, (USART_CR1_RXNEIE | USART_CR1_PEIE));
+        CLEAR_BIT(s_pc->Instance->CR3, USART_CR3_EIE);
+        s_pc->RxState = HAL_UART_STATE_READY;
+    }
 }
 void PcLink_Loop(void)                                // 主循环处理（非中断）
 {                                                     // 函数体开始
     uint8_t ch;                                       // 当前取出的字节
     char rsp[64];                                     // 舵机回复缓冲区
     int n;                                            // 回复长度
+
+    /* PC 线重新接上（PD2 回到高电平）后自动恢复接收 */
+    if ((s_pc != NULL) && (s_pc->RxState != HAL_UART_STATE_BUSY_RX) &&
+        (HAL_GPIO_ReadPin(GPIOD, GPIO_PIN_2) == GPIO_PIN_SET)) {
+        HAL_UART_Receive_IT(s_pc, &s_rx, 1u);
+    }
+
     while ((s_pc != NULL) && (s_tail != s_head)) {    // 缓冲有字节就循环取
         ch = s_ring[s_tail];                          // 读出一个字节
         s_tail = (uint8_t)((s_tail + 1u) % PC_BUF);   // 读指针后移
