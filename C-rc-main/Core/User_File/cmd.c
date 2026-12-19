@@ -149,8 +149,17 @@ cmd_mode_t cmdGetMode(void)
     return (cmd_mode_t)step;
 }
 
+/* 遥控速度映射：
+ *   MAX_SPEED_REMOTE_MODE 是横移/旋转轴摇杆满推时的底盘速度百分比；
+ *   前后轴在此基础上单独乘 REMOTE_THROTTLE_GAIN_NUM / REMOTE_THROTTLE_GAIN_DEN
+ *   （当前 1.5 倍，满推 10% → 15%），仅影响前进/后退，横移与旋转保持原速。
+ * 不要直接改 MAX_SPEED_REMOTE_MODE，否则左右摇杆旋转也会一起变快。 */
 #define MAX_SPEED_REMOTE_MODE 10
-#define GET_REMOTE_MODE_SPEED(perc) ((int8_t)perc * MAX_SPEED_REMOTE_MODE / 100)
+#define REMOTE_THROTTLE_GAIN_NUM 3
+#define REMOTE_THROTTLE_GAIN_DEN 2
+#define GET_REMOTE_MODE_SPEED(perc) ((int8_t)(perc) * MAX_SPEED_REMOTE_MODE / 100)
+#define GET_REMOTE_MODE_THROTTLE(perc) \
+    ((int)(int8_t)(perc) * MAX_SPEED_REMOTE_MODE * REMOTE_THROTTLE_GAIN_NUM / (100 * REMOTE_THROTTLE_GAIN_DEN))
 
 /* 机械臂指令只在"变化的那一帧"下发：
  *   上升沿 0 -> X ：发 X，动作开始
@@ -188,9 +197,21 @@ static void cmdExecute(uint8_t* data) {
 
     uint8_t c = data[3] & 0b00000011;
     c = c%3 ? c:0;
-    chassisSetVelocity(GET_REMOTE_MODE_SPEED(data[1]),
+    int rotBtn = 90 * (c > 0 ? (c == 2 ? -1 : 1) : 0);   /* 按键：±90% 高速旋转 */
+
+#if CMD_DRIVE_SCHEME == 0
+    /* 旧：四向平移（左右摇杆 = 横移） */
+    chassisSetVelocity(GET_REMOTE_MODE_THROTTLE(data[1]),
         GET_REMOTE_MODE_SPEED(data[2]),
-        90*(c>0?(c == 2? -1:1):0));
+        rotBtn);
+#else
+    /* 新：前后 + 摇杆左右 = 旋转（左推 = 左转/逆时针，正号）；有按键旋转时优先按键 */
+    {
+        int rot = (rotBtn != 0) ? rotBtn
+                                : CMD_STICK_ROT_GAIN * GET_REMOTE_MODE_SPEED(data[2]);
+        chassisSetVelocity(GET_REMOTE_MODE_THROTTLE(data[1]), 0, rot);
+    }
+#endif
 
     // uint8_t d[50] = {0};
     // sprintf(d,"Cmd:Chassis set F:%d L:%d",(int8_t)data[1],(int8_t)data[2]);

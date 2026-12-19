@@ -79,6 +79,7 @@ typedef enum {
 typedef struct {
     line_intent_kind_t kind;
     int8_t dir;            /* PIVOT：+1 左转，-1 右转 */
+    int8_t pivotForward;   /* PIVOT：同时叠加的前进速度 %；0=纯原地转，非0=边走边转的弧线 */
     int8_t speed;          /* FORWARD：前进速度 % */
     int32_t counts;        /* FORWARD：目标里程计数；0 表示按 durationMs 计时 */
     uint16_t durationMs;   /* FORWARD：counts==0 时的持续时间 */
@@ -92,6 +93,7 @@ typedef struct {
     uint32_t nowMs;
     const line_obs_t *obs;
     int32_t travel;                 /* chassisGetTravelCounts() */
+    int32_t turnCounts;             /* chassisGetTurnCounts()：右轮和-左轮和，+左转；编码器定角用 */
     uint8_t route;                  /* vision_route()：0/1/2/3 */
     uint8_t light;                  /* vision_light()：过滤后的稳定灯色 0/1/2/3 */
     uint8_t visionOnline;           /* vision_online() */

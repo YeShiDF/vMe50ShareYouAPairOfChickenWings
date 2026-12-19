@@ -20,6 +20,7 @@ static void intentClear(line_intent_t *it)
 {
     it->kind = LINE_INTENT_HOLD;
     it->dir = 0;
+    it->pivotForward = 0;
     it->speed = 0;
     it->counts = 0;
     it->durationMs = 0;
@@ -58,6 +59,7 @@ static void intentPivot(line_intent_t *it, int8_t dir)
     intentClear(it);
     it->kind = LINE_INTENT_PIVOT;
     it->dir = (dir >= 0) ? 1 : -1;
+    it->pivotForward = (it->dir > 0) ? g_lineCfg.pivotForwardLeft : g_lineCfg.pivotForwardRight;
 }
 
 static void intentForward(line_intent_t *it, int8_t speed, int32_t counts,
@@ -88,11 +90,26 @@ static void enterState(line_mission_t *m, line_state_t next, const line_inputs_t
     m->stateTravel = in->travel;
 }
 
-/* 拿到路线后离开 WAIT_ROUTE：起始格若看不到线（Lost）先直行找线，否则直接巡线。
- * 探头已经在线（去抖后非 Lost）或关闭起步直行时，和原来一样直接进 TO_FORK。 */
+/* 起始格环境有黑框/黑标记，横跨探头的宽图案（Cross/Branch_L/R）和 LL+LM(误差±4)
+ * 不能当成巡线起点。只认真正的纵向中线刚进入探头时的图案：
+ *   Center 或 Guide 且 |error|<=1（单/双内管压线，对应车头对线偏差约 27.5mm 内）。
+ * 这样起始格黑框被碾压经过时不会被误判成已找到线。 */
+static uint8_t startLineAcquired(const line_obs_t *obs)
+{
+    if (obs->kind == Center) {
+        return 1u;
+    }
+    if ((obs->kind == Guide) && (obs->error >= -1) && (obs->error <= 1)) {
+        return 1u;
+    }
+    return 0u;
+}
+
+/* 拿到路线后离开 WAIT_ROUTE：起始格若还没看到有效线先直行找线，否则直接巡线。
+ * 不再用"非 Lost 就是线"，避免起始格黑框/图案被误当成线立刻进入 PD。 */
 static void departForRoute(line_mission_t *m, const line_inputs_t *in, line_intent_t *intent)
 {
-    if ((g_lineCfg.startAdvanceSpeed > 0) && (in->obs->kind == Lost)) {
+    if ((g_lineCfg.startAdvanceSpeed > 0) && (!startLineAcquired(in->obs))) {
         enterState(m, LINE_STATE_START_ADVANCE, in);
         intentStartAdvance(intent);
         return;
@@ -133,11 +150,15 @@ void lineMissionInit(line_mission_t *m)
     m->faultCode = LINE_FAULT_NONE;
     m->route = 0;
     m->pivotDir = 0;
+    m->pivotStartTurn = 0;
     m->started = 0;
     m->stateSinceMs = 0;
     m->stateTravel = 0;
     m->crossArmed = 0;
     m->crossSkipped = 0;
+    m->cornerArmed = 0;
+    m->cleanActive = 0;
+    m->cleanSinceMs = 0;
     m->exitActive = 0;
     m->exitCount = 0;
     m->greenActive = 0;
@@ -170,16 +191,77 @@ static uint8_t tunnelGreenUsable(const line_inputs_t *in)
     return 1u;
 }
 
-/* 原地转结束条件：中线或轻微偏差的 Guide 被确认（不能停在 Cross/Branch 上） */
-static uint8_t pivotDone(const line_obs_t *obs)
+/* 原地转过程中“新线已到探头正中”：只认最窄的 Center（rawBits=0x04，只有 M 压线）。
+ * 拐角处旧线/横臂会长时间呈现 Guide 0x0E(error=0)，那是假中心，不能作为线停条件。 */
+static uint8_t pivotNewLineCentered(const line_obs_t *obs)
 {
-    if (obs->kind == Center) {
-        return 1;
+    return (obs->rawKind == Center) ? 1u : 0u;
+}
+
+/* 原地转判定（优先级）：
+ *  1) pivotTurnCounts>0：编码器差速上限必停；超过 pivotMinCounts 后若探头看到新线
+ *     正中(Center)，可提前结束（不同岔道/左右转角度的通用适配）；时间只做硬超时。
+ *  2) pivotTurnMs>0：按时间定角（兼容旧行为；当前仅在 pivotTurnCounts=0 时兜底）。
+ *  3) 否则旧图案判定：看到 Center 或 |error|<=1 的 Guide 才停（旋转中会提前误判，仅回退）。 */
+static uint8_t pivotComplete(const line_mission_t *m, const line_inputs_t *in)
+{
+    if (g_lineCfg.pivotTurnCounts > 0) {
+        int32_t delta = in->turnCounts - m->pivotStartTurn;
+        if (delta < 0) {
+            delta = -delta;
+        }
+        if (delta >= g_lineCfg.pivotTurnCounts) {
+            return 1u;
+        }
+        if ((g_lineCfg.pivotMinCounts > 0) &&
+            (delta >= g_lineCfg.pivotMinCounts) &&
+            (pivotNewLineCentered(in->obs) != 0u)) {
+            return 1u;
+        }
+        return 0u;
     }
-    if ((obs->kind == Guide) && (obs->error >= -1) && (obs->error <= 1)) {
-        return 1;
+    if (g_lineCfg.pivotTurnMs > 0u) {
+        return (elapsedMs(m, in) >= (uint32_t)g_lineCfg.pivotTurnMs) ? 1u : 0u;
     }
-    return 0;
+    /* 旧图案判定：中线或轻微偏差的 Guide 被确认（不能停在 Cross/Branch 上） */
+    if (in->obs->kind == Center) {
+        return 1u;
+    }
+    if ((in->obs->kind == Guide) && (in->obs->error >= -1) && (in->obs->error <= 1)) {
+        return 1u;
+    }
+    return 0u;
+}
+
+/* 安全的重新武装：只有严格正常中线（Center 或 |error|<=1 的 Guide）才允许下一次 Branch 触发。
+ * 任意 Guide 都不能算：斜压线时 LL+LM / RM+RR 也是 Guide(±3/±4)，会被误当“已对线”，
+ * 随后 Branch 再次触发，表现为岔道/直角一直原地转。 */
+static uint8_t cleanLineObserved(const line_obs_t *obs)
+{
+    if (obs->rawKind == Center) {
+        return 1u;
+    }
+    if ((obs->rawKind == Guide) && (obs->error >= -1) && (obs->error <= 1)) {
+        return 1u;
+    }
+    return 0u;
+}
+
+/* 连续稳定看到严格中线 cornerRearmMs 后才重新武装，转后单帧扫过中线不算。 */
+static void updateCornerArm(line_mission_t *m, const line_inputs_t *in)
+{
+    if (cleanLineObserved(in->obs) == 0u) {
+        m->cleanActive = 0u;
+        return;
+    }
+    if (m->cleanActive == 0u) {
+        m->cleanActive = 1u;
+        m->cleanSinceMs = in->nowMs;
+    }
+    if ((g_lineCfg.cornerRearmMs == 0u) ||
+        ((uint32_t)(in->nowMs - m->cleanSinceMs) >= g_lineCfg.cornerRearmMs)) {
+        m->cornerArmed = 1u;
+    }
 }
 
 static void startPivot(line_mission_t *m, int8_t dir, line_state_t returnState,
@@ -187,6 +269,9 @@ static void startPivot(line_mission_t *m, int8_t dir, line_state_t returnState,
 {
     m->pivotDir = (dir >= 0) ? 1 : -1;
     m->returnState = returnState;
+    m->cornerArmed = 0u;          /* 转弯期间及结束后必须重新稳定看到中线才再武装 */
+    m->cleanActive = 0u;
+    m->pivotStartTurn = in->turnCounts;
     enterState(m, LINE_STATE_CORNER_PIVOT, in);
     intentPivot(it, m->pivotDir);
 }
@@ -251,9 +336,9 @@ void lineMissionStep(line_mission_t *m, const line_inputs_t *in, line_intent_t *
         return;
 
     case LINE_STATE_START_ADVANCE:
-        /* 已看到线（Center/Guide/Branch/Cross 任意确认图案）：立刻交还巡线。
-         * 不需要等 Cross；到岔道前的路交给 TO_FORK + FOLLOW。 */
-        if (obs->kind != Lost) {
+        /* 识别到真正的中线起点（Center / Guide |err|<=1）才交还巡线；
+         * 起始格黑框、宽黑块、彩色识别成黑（Cross/Branch/err=±3±4）继续直行穿过。 */
+        if (startLineAcquired(obs)) {
             enterState(m, LINE_STATE_TO_FORK, in);
             intentFollow(intent, 1u);
             return;
@@ -297,6 +382,7 @@ void lineMissionStep(line_mission_t *m, const line_inputs_t *in, line_intent_t *
         if (obs->kind != Cross) {
             m->crossArmed = 1u;
         }
+        updateCornerArm(m, in);
         /* 离开岔道后的下一次 Cross 默认算绕圈入口；如顶部汇合也会出现 Cross，
          * 用 routeIgnoreCrosses 先忽略前 N 次，避免提前进入绕圈状态。 */
         if ((obs->kind == Cross) && (m->crossArmed != 0u)) {
@@ -310,8 +396,9 @@ void lineMissionStep(line_mission_t *m, const line_inputs_t *in, line_intent_t *
             enterState(m, LINE_STATE_CIRCLE_FOLLOW, in);
             return;
         }
-        /* 路线中的直角/折线拐角：按侧向图案原地转 */
-        if ((g_lineCfg.routeAutoCorner != 0u) &&
+        /* 路线中的直角/折线拐角：按侧向图案原地转。
+         * 必须已重新看到过正常中线（cornerArmed），避免转完后的残留 Branch 再次触发。 */
+        if ((g_lineCfg.routeAutoCorner != 0u) && (m->cornerArmed != 0u) &&
             ((obs->kind == Branch_L) || (obs->kind == Branch_R))) {
             int8_t dir = (obs->kind == Branch_L) ? 1 : -1;
             startPivot(m, dir, LINE_STATE_ROUTE_FOLLOW, in, intent);
@@ -323,9 +410,12 @@ void lineMissionStep(line_mission_t *m, const line_inputs_t *in, line_intent_t *
         return;
 
     case LINE_STATE_CORNER_PIVOT:
-        intentPivot(intent, m->pivotDir);
-        if (pivotDone(obs) != 0u) {
+        if (pivotComplete(m, in) != 0u) {
             enterState(m, m->returnState, in);
+            /* 默认必须重新连续稳定看到严格中线；cornerRearmMs=0 才退回单帧旧行为 */
+            m->cornerArmed = (g_lineCfg.cornerRearmMs == 0u)
+                                 ? cleanLineObserved(obs) : 0u;
+            m->cleanActive = 0u;
             if (m->returnState == LINE_STATE_ROUTE_FOLLOW) {
                 /* 转弯完成后继续保持"下一次 Cross 才算绕圈入口" */
                 m->crossArmed = 0u;
@@ -339,7 +429,9 @@ void lineMissionStep(line_mission_t *m, const line_inputs_t *in, line_intent_t *
         }
         if (elapsedMs(m, in) >= g_lineCfg.pivotTimeoutMs) {
             missionFault(m, LINE_FAULT_PIVOT_TIMEOUT, in, intent);
+            return;
         }
+        intentPivot(intent, m->pivotDir);
         return;
 
     case LINE_STATE_CIRCLE_FOLLOW: {
@@ -370,7 +462,8 @@ void lineMissionStep(line_mission_t *m, const line_inputs_t *in, line_intent_t *
     case LINE_STATE_TO_TUNNEL:
         intentFollow(intent, 1u);
 
-        if ((g_lineCfg.routeAutoCorner != 0u) &&
+        updateCornerArm(m, in);
+        if ((g_lineCfg.routeAutoCorner != 0u) && (m->cornerArmed != 0u) &&
             ((obs->kind == Branch_L) || (obs->kind == Branch_R))) {
             int8_t dir = (obs->kind == Branch_L) ? 1 : -1;
             startPivot(m, dir, LINE_STATE_TO_TUNNEL, in, intent);
@@ -451,7 +544,8 @@ void lineMissionStep(line_mission_t *m, const line_inputs_t *in, line_intent_t *
     case LINE_STATE_SEGMENT2:
         intentFollowSegment2(intent);
 
-        if ((g_lineCfg.routeAutoCorner != 0u) &&
+        updateCornerArm(m, in);
+        if ((g_lineCfg.routeAutoCorner != 0u) && (m->cornerArmed != 0u) &&
             ((obs->kind == Branch_L) || (obs->kind == Branch_R))) {
             int8_t dir = (obs->kind == Branch_L) ? 1 : -1;
             startPivot(m, dir, LINE_STATE_SEGMENT2, in, intent);

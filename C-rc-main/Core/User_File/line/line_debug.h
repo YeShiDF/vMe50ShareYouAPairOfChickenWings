@@ -17,7 +17,11 @@ typedef struct {
     uint8_t  started;
     uint8_t  lineSeen;            /* FOLLOW/CORNER：启动后是否已看到过线（0=仍在起始格直行找线） */
     uint8_t  cornerPivot;         /* LINE_DBG_CORNER：正在原地转弯 */
+    uint8_t  cornerArmed;         /* LINE_DBG_CORNER：已连续稳定看到正常中线，允许 Branch 触发转弯 */
+    uint8_t  cleanActive;         /* 正在连续看到严格正常中线 */
+    uint32_t cleanSinceMs;        /* cleanActive 起始时刻（cornerRearmMs 稳定计时用） */
     int8_t   pivotDir;            /* +1 左，-1 右 */
+    int32_t  pivotStartTurn;      /* 本次原地转开始时的 turnCounts，编码器定角用 */
     uint32_t pivotSinceMs;
     uint8_t  greenActive;
     uint32_t greenSinceMs;

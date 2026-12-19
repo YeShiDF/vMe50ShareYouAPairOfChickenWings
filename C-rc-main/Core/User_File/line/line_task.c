@@ -36,6 +36,8 @@ static line_intent_kind_t s_prevIntent;
 static line_debug_mode_t  s_activeMode;
 static line_sensor_mode_t s_activeSensorMode;
 static uint8_t        s_wasAuto;
+static int32_t        s_pivotStartTurn;
+static uint32_t       s_pivotStartMs;
 /* 全局符号，调试器直接看 g_lineDbg 即可（不必调用 lineDbgGet） */
 line_dbg_t g_lineDbg;
 
@@ -64,6 +66,10 @@ static void resetRuntime(void)
     lineDebugReset(&s_debug);
     lineMissionInit(&s_mission);
     s_prevIntent = LINE_INTENT_HOLD;
+    s_pivotStartTurn = 0;
+    s_pivotStartMs = 0u;
+    g_lineDbg.lastPivotCounts = 0;
+    g_lineDbg.lastPivotMs = 0u;
 }
 
 /* 把 vision 的过滤结果/调试信息抄进快照，AUTO 与待机两条路径共用 */
@@ -88,6 +94,7 @@ static void dbgUpdate(uint32_t now, int32_t travel, const line_frame_t *f,
     g_lineDbg.seq++;
     g_lineDbg.tickMs = now;
     g_lineDbg.travel = travel;
+    g_lineDbg.turnCounts = chassisGetTurnCounts();
     g_lineDbg.rawBits = f->bits;
     g_lineDbg.kind = obs->kind;
     g_lineDbg.error = obs->error;
@@ -117,6 +124,7 @@ static void dbgUpdateIdle(uint32_t now, int32_t travel, const line_frame_t *f,
     g_lineDbg.seq++;
     g_lineDbg.tickMs = now;
     g_lineDbg.travel = travel;
+    g_lineDbg.turnCounts = chassisGetTurnCounts();
     g_lineDbg.rawBits = f->bits;
     g_lineDbg.kind = obs->kind;
     g_lineDbg.error = obs->error;
@@ -185,6 +193,7 @@ void StartLineTask(void)
         lineObserve(&frame, &obs);
 
         int32_t travel = chassisGetTravelCounts();
+        int32_t turnNow = chassisGetTurnCounts();
 
         if (autoMode == 0u) {
             dbgUpdateIdle(now, travel, &frame, &obs);
@@ -196,6 +205,7 @@ void StartLineTask(void)
             .nowMs = now,
             .obs = &obs,
             .travel = travel,
+            .turnCounts = turnNow,
             .route = vision_route(),
             .light = vision_light(),
             .visionOnline = vision_online(),
@@ -234,7 +244,9 @@ void StartLineTask(void)
                 motionAbort(&s_motion);
             }
             lineControlStop(&s_ctrl);
-            cmd.front = 0;
+            /* 转角不是纯原地转：右转按配置叠加少量前进弧，抵消车体反向回退和探头前置量。
+             * 仍只改变前进/转向（lateral 保持0），不横移。TURN 调试模式的 pivotForward=0。 */
+            cmd.front = intent.pivotForward;
             cmd.lateral = 0;
             cmd.rotate = (int8_t)(intent.dir * g_lineCfg.pivotSpeed);
             break;
@@ -278,6 +290,15 @@ void StartLineTask(void)
             cmd.lateral = 0;
             cmd.rotate = 0;
             intent.kind = LINE_INTENT_HOLD;
+        }
+
+        /* 记录最近一次原地转的时长和左右差速计数（不参与控制，只供标定/诊断） */
+        if ((intent.kind == LINE_INTENT_PIVOT) && (s_prevIntent != LINE_INTENT_PIVOT)) {
+            s_pivotStartTurn = turnNow;
+            s_pivotStartMs = now;
+        } else if ((s_prevIntent == LINE_INTENT_PIVOT) && (intent.kind != LINE_INTENT_PIVOT)) {
+            g_lineDbg.lastPivotCounts = turnNow - s_pivotStartTurn;
+            g_lineDbg.lastPivotMs = now - s_pivotStartMs;
         }
 
         /* 唯一底盘写入口：一次提交三轴，内部检查 AUTO 模式，切模式后的过期写会被丢弃 */

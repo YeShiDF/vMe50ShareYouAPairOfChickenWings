@@ -13,7 +13,7 @@ typedef struct { uint16_t lo, hi; } limit_t;          // 每颗舵机的 PWM 限
 static const limit_t s_lmt[SERVO_NUM] = {
     {1500u,1500u },
     { 1200u, 2479u },
-    {300u, 2100u },
+    {500u, 2100u },
     { 2029u, 2355u }
     /*1号底座，占位不用*/
     /* 2号:1871 ~ 2479*/
@@ -88,8 +88,12 @@ static void run_start(uint8_t code)                   // 启动某个关节的�
 static void arm_pose(const uint16_t *pose)            // 把一组姿态同时发给 2/3/4 号舵机
 {                                                     // 函数体开始
     uint8_t i;                                        // 循环变量
-    for (i = 1u; i < SERVO_NUM; i++)                  // i=1,2,3 → 2/3/4 号（跳过 1 号速度模式底座）
+    for (i = 1u; i < SERVO_NUM; i++)
+        // i=1,2,3 → 2/3/4 号（跳过 1 号速度模式底座）
+
         Servo_Move((uint8_t)(i + 1u), pose[i], POSE_MS); // 给对应舵机发目标位置，耗时 500ms
+
+
 }                                                     // 函数结束
 static void handle(uint8_t code)                      // 按指令码执行动作（内部函数）
 {                                                     // 函数体开始

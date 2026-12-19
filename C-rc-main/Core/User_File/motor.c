@@ -271,26 +271,37 @@ void Motor_SetRpmPtr(Motor_t *m, float rpm)
     m->rpm_target = rpm;
 }
 
-/* ---------------- 静摩擦：比例前馈 + 起步助力 --------------------------------
- * 实测（2026-12-15）：各轮"刚好转起来"的起动占空比 403/366/553/681（右前/右后/左前/左后），
- * 差近 2 倍；转起来之后维持转速只要很小的占空比。
- * 所以做两件事：
- *   1) 比例前馈 s_ff*rpm_target —— 大目标时的稳态前馈（原样保留）。
- *   2) 起步助力 kick —— 只在"目标非零、轮子还没转起来"时生效，直接垫 700‰ 把静摩擦顶过去；
- *      轮子转起来（>100rpm）就撤掉，交回 PID 闭环。
- *      加迟滞（<30 开 / >100 关），避免在门槛上来回开关。
- * 为什么需要：摇杆轻推时目标只有十几 rpm，PID 的 P 只有几‰，积分要好几秒才够到起动门槛，
- * 摇杆早就回中了 -> 结果就是"一侧转、另一侧堵着不动或抖一下"。
- * 对巡线的影响：巡线跑起来时轮子都在转（>100rpm），kick 不生效；只在从静止起步那一下帮一把，
- * 没有副作用，反而让小差速修正也能立刻响应。 */
-#define MOTOR_FF_KICK       700.0f   /* 起步助力幅值（‰） */
+/* ---------------- 速度环前馈 + 起步助力 --------------------------------------
+ * 2026-12-19 地面实测（54~60rpm，四方向）：各轮保持目标所需占空比差异很大：
+ *   正向：LF/LB 前进 ~445~450、平移 ~295；RF/RB 后退 ~300、平移 ~285~292
+ *   负向：四轮都只要 ~98~107（负向效率高，s_ff 已经差不多够，再补一点偏置）
+ * 所以：
+ *   1) out = PID + s_ff*rpm_target + 静摩擦偏置（正向 s_off / 负向 s_offNeg）
+ *      偏置取中间值，和实测的差值（±80）留给积分在 ~0.3s 内收掉。
+ *   2) 起步助力：堵转(|rpm| 很小)时把输出抬到下限 s_kickDuty，转起来就撤，一次起步只抬一次。
+ *      这样起步快（大约 70~300ms 到速），又不会像"叠加 450"那样冲饱和 / 冲过头 200rpm、
+ *      再掉回来形成"一顿一顿"的极限环。
+ * 对巡线：运行中轮子一直在 100rpm 以上，助力不触发；前馈/偏置让速度环在低速也更稳。 */
 #define MOTOR_FF_MIN_RPM      1.0f   /* |目标| <= 它 就当没指令 */
-#define MOTOR_FF_ON_RPM      30.0f   /* |实测| < 它 -> 认为堵转，开助力 */
-#define MOTOR_FF_OFF_RPM    100.0f   /* |实测| > 它 -> 已转起来，撤助力 */
+#define MOTOR_FF_ON_RPM      30.0f   /* 开助力阈值上限（实际用 0.25*target） */
+#define MOTOR_FF_OFF_RPM    100.0f   /* 撤助力阈值上限（实际用 0.35*target） */
 
-/* 静摩擦前馈：2026-12-15 按各轮分别标定；12-18 换接线后左右不对称会放大瞬态偏航，
- * 改为四轮统一 0.94（原四值均值），配合 NEG_SCALE 的转速过渡，让两侧起步一致。 */
-static const float s_ff[4] = { 1.80f, 1.80f, 1.80f, 1.80f };
+static const float s_ff[4]  = { 1.20f, 1.20f, 1.10f, 1.00f };
+/* 正向静摩擦偏置：按铺胶地面有载需求配（架空调试时 base 会偏高 ~140，积分会自己拉回来）。 */
+static const float s_off[4] = { 370.0f, 320.0f, 520.0f, 520.0f };
+/* 负向静摩擦偏置（输出时取负）：地面负向保持 54~60rpm 约 110~130‰，s_ff 给 60~72，补 45~55。 */
+static const float s_offNeg[4] = { 45.0f, 45.0f, 50.0f, 55.0f };
+
+/* 起步助力 = 堵转斜坡（不依赖地面/温度，自己找静摩擦门槛）：
+ * 轮子堵着(|rpm| < on)时每拍(10ms)把叠加量 +KICK_RATE，直到转起来(|rpm| > off)就清零；
+ * 一旦转起来本次起步就不再给（状态 2），只有完全停死(|rpm|<2)或目标归零才重新武装。
+ * - 架空(静摩擦 ~480): base+~90 就起来，~30ms；铺胶地面(~870): ~100ms 起来；冷启动更涩也一样能顶开。
+ * - 之前用"固定下限 650/叠加 450"：地面上限不够（650<870，抱死等积分）、架空又太大（冲 200rpm 再掉回来），
+ *   两头顶不住；斜坡两头都自适应，而且不会反复触发（有锁存，不会形成锯齿极限环）。 */
+#define MOTOR_KICK_RATE      50.0f   /* 每拍增量 ‰ (5000‰/s) */
+#define MOTOR_KICK_MAX      600.0f   /* 叠加上限 ‰ */
+static float   s_boost[4];
+/* 状态：0=就绪 1=助力中 2=本次起步已用过 */
 static uint8_t s_kick[4];
 
 void Motor_SpeedLoop(Motor_t *m, float dt_s)
@@ -305,27 +316,38 @@ void Motor_SpeedLoop(Motor_t *m, float dt_s)
     int idx = (int)(m - g_motor);
     if (idx >= 0 && idx < MOTOR_NUM) {
         out += s_ff[idx] * m->rpm_target;          /* 比例前馈 */
+        if (m->rpm_target > MOTOR_FF_MIN_RPM) {
+            out += s_off[idx];                     /* 正向静摩擦偏置 */
+        } else if (m->rpm_target < -MOTOR_FF_MIN_RPM) {
+            out -= s_offNeg[idx];                  /* 负向静摩擦偏置 */
+        }
 
         {
             float tgt = fabsf(m->rpm_target);
             float cur = fabsf(m->rpm);
             if (tgt <= MOTOR_FF_MIN_RPM) {
-                s_kick[idx] = 0;
+                s_kick[idx] = 0; s_boost[idx] = 0.0f;             /* 无指令 -> 重新武装 */
+            } else if (s_kick[idx] == 2 && cur < 2.0f) {
+                s_kick[idx] = 0; s_boost[idx] = 0.0f;             /* 已用过且完全停死 -> 重新武装 */
             } else {
-                /* 阈值随目标缩放：原来固定 30/100，目标 60rpm（10% 速度）时
-                 * 起步助力把轮子推过 100 -> 撤助力 -> 掉回 30 -> 再助力，
-                 * 表现是"速度爬升-骤停-再爬升"的极限环。
-                 * 改成 0.25*target 开 / 0.60*target 关（上限仍 30/100）。 */
                 float on  = tgt * 0.25f; if (on  > MOTOR_FF_ON_RPM)  on  = MOTOR_FF_ON_RPM;
-                float off = tgt * 0.60f; if (off > MOTOR_FF_OFF_RPM) off = MOTOR_FF_OFF_RPM;
+                float off = tgt * 0.35f; if (off > MOTOR_FF_OFF_RPM) off = MOTOR_FF_OFF_RPM;
                 if (off < on + 2.0f) off = on + 2.0f;
-                if (cur < on)        s_kick[idx] = 1;
-                else if (cur > off)  s_kick[idx] = 0;
+
+                if (s_kick[idx] == 0 && cur < on) {
+                    s_kick[idx] = 1; s_boost[idx] = MOTOR_KICK_RATE;  /* 堵转：开始斜坡 */
+                } else if (s_kick[idx] == 1) {
+                    if (cur > off) { s_kick[idx] = 2; s_boost[idx] = 0.0f; }
+                    else if (cur < on) {
+                        s_boost[idx] += MOTOR_KICK_RATE;
+                        if (s_boost[idx] > MOTOR_KICK_MAX) s_boost[idx] = MOTOR_KICK_MAX;
+                    }
+                }
             }
         }
 
-        if (s_kick[idx]) {
-            out += (m->rpm_target > 0.0f) ? MOTOR_FF_KICK : -MOTOR_FF_KICK;
+        if (s_kick[idx] == 1) {
+            out += (m->rpm_target > 0.0f) ? s_boost[idx] : -s_boost[idx];
         }
     }
 

@@ -44,11 +44,15 @@ typedef struct {
     uint8_t faultCode;           /* line_fault_t */
     uint8_t route;               /* 锁存的路线 1/2/3 */
     int8_t  pivotDir;            /* +1 左，-1 右 */
+    int32_t pivotStartTurn;      /* 本次原地转开始时的 turnCounts，编码器定角用 */
     uint8_t started;
     uint32_t stateSinceMs;
     int32_t  stateTravel;
     uint8_t crossArmed;          /* 离开岔道后，下一次 Cross 才算绕圈入口 */
     uint8_t crossSkipped;        /* 路线里已经忽略的 Cross 次数 */
+    uint8_t cornerArmed;         /* 原地转完后需稳定看到严格中线才允许再次触发 Branch 转弯 */
+    uint8_t cleanActive;         /* 正在连续看到严格正常中线 */
+    uint32_t cleanSinceMs;       /* cleanActive 起始时刻（cornerRearmMs 稳定计时用） */
     uint8_t exitActive;          /* 绕圈出口分支的去重标志 */
     uint8_t exitCount;           /* 已忽略的出口分支次数 */
     uint8_t greenActive;

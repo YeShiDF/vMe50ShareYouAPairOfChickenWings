@@ -215,6 +215,8 @@ void lineControlStart(line_ctrl_t *ctrl)
     ctrl->lastErrorDir = (g_lineCfg.searchDefaultDir >= 0) ? 1 : -1;
     ctrl->gapSinceMs = 0u;
     ctrl->searchSinceMs = 0u;
+    ctrl->foundActive = 0u;
+    ctrl->foundSinceMs = 0u;
     ctrl->lostEvents = 0u;
 }
 
@@ -223,6 +225,23 @@ static int32_t clampI32(int32_t v, int32_t lo, int32_t hi)
     if (v < lo) return lo;
     if (v > hi) return hi;
     return v;
+}
+
+/* 找线时怎样算“真的摸到线”：
+ *  - 去抖后的 Center（M 压线）一定算；
+ *  - 其它图案必须当前中间 M 传感器压线（0x0C= M+RM / 0x0E=LM+M+RM / 0x1F 等）。
+ * 只看到最外侧 RM/RR（如 0x08、0x18）不算：那是斜线/边缘一闪，立即退出找线会
+ * 前进离开线，随后又丢线，形成“找线↔跟线”反复原地乱转（22:59 日志已复现）。
+ * 测试里 obsOf(Center) 没填 bits，用 rawKind 兜底。 */
+static uint8_t searchLineCentered(const line_obs_t *obs)
+{
+    if (obs->rawKind == Center) {
+        return 1u;
+    }
+    if ((obs->bits & LINE_BIT_M) != 0u) {
+        return 1u;
+    }
+    return 0u;
 }
 
 static void controlFollow(line_ctrl_t *ctrl, int8_t error, chassis_cmd_t *cmd)
@@ -279,6 +298,7 @@ line_ctrl_state_t lineControlStep(line_ctrl_t *ctrl, const line_obs_t *obs,
             }
             ctrl->state = (dir > 0) ? LINE_CTRL_SEARCH_LEFT : LINE_CTRL_SEARCH_RIGHT;
             ctrl->searchSinceMs = nowMs;
+            ctrl->foundActive = 0u;
             int8_t spd = (g_lineCfg.searchSpeed > 0) ? g_lineCfg.searchSpeed : 0;
             cmd->front = 0;
             cmd->rotate = (int8_t)(dir * spd);
@@ -291,15 +311,29 @@ line_ctrl_state_t lineControlStep(line_ctrl_t *ctrl, const line_obs_t *obs,
         return ctrl->state;
     }
 
-    /* ---- 找线状态：原地低速转，看到线就回到 FOLLOW，超时停车故障 ---- */
+    /* ---- 找线状态：原地低速转；只有真正看到中间压线并稳定确认后才回 FOLLOW，
+     *      超时停车故障。确认期间先停住（防刚扫到线又前进离开）。 ---- */
     if ((ctrl->state == LINE_CTRL_SEARCH_LEFT) ||
         (ctrl->state == LINE_CTRL_SEARCH_RIGHT)) {
-        if (obs->kind != Lost) {
-            ctrl->state = LINE_CTRL_FOLLOW;
-            ctrl->prevError = obs->error;   /* 找线回来不产生微分冲击 */
-            controlFollow(ctrl, obs->error, cmd);
+        if (searchLineCentered(obs) != 0u) {
+            if (ctrl->foundActive == 0u) {
+                ctrl->foundActive = 1u;
+                ctrl->foundSinceMs = nowMs;
+            }
+            if ((g_lineCfg.searchConfirmMs == 0u) ||
+                ((uint32_t)(nowMs - ctrl->foundSinceMs) >= g_lineCfg.searchConfirmMs)) {
+                ctrl->state = LINE_CTRL_FOLLOW;
+                ctrl->foundActive = 0u;
+                ctrl->prevError = obs->error;   /* 找线回来不产生微分冲击 */
+                controlFollow(ctrl, obs->error, cmd);
+                return ctrl->state;
+            }
+            /* 确认期间停止，线才会留在探头上；别像旧逻辑那样摸一下就前进离开 */
+            cmd->front = 0;
+            cmd->rotate = 0;
             return ctrl->state;
         }
+        ctrl->foundActive = 0u;
 
         if ((uint32_t)(nowMs - ctrl->searchSinceMs) >= g_lineCfg.searchTimeoutMs) {
             ctrl->state = LINE_CTRL_FAULT;
@@ -335,6 +369,7 @@ line_ctrl_state_t lineControlStep(line_ctrl_t *ctrl, const line_obs_t *obs,
         int8_t dir = (ctrl->lastErrorDir >= 0) ? 1 : -1;
         ctrl->state = (dir > 0) ? LINE_CTRL_SEARCH_LEFT : LINE_CTRL_SEARCH_RIGHT;
         ctrl->searchSinceMs = nowMs;
+        ctrl->foundActive = 0u;
 
         int8_t spd = (g_lineCfg.searchSpeed > 0) ? g_lineCfg.searchSpeed : 0;
         cmd->front = 0;

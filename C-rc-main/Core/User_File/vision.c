@@ -5,14 +5,16 @@
  *   USART2 中断 → vision_uart_rx_cplt() → vision_push_byte()
  *                                              ↓ 环形缓冲
  *   line 任务每 10ms → vision_poll() → 取字节 → 状态机解帧 → CRC 校验
- *                                        → 号码牌确认/锁存
+ *                                        → 号码牌确认/更新
  *                                        → 灯色去抖/绿灯起始记录
  *                                        → 掉线判定
  *
  * 规则依据（萝卜杯规则手册 v1.0）：
  *   选路：号码牌随机显示 1~3；1=靠近建筑区，2=中间，3=靠近中轴线。
- *         这里连续 routeConfirmFrames 个有效帧都是同一个数字才锁存，避免
- *         单帧误识别把整局路线选错；锁存后不再改，vision_new_round() 清。
+ *         比赛开始后号码牌才会切到本局数字，所以不能把上电后第一个数字永久锁死。
+ *         这里连续 routeConfirmFrames 个有效帧都是同一个数字、并持续稳定
+ *         routeSettleMs 后才报告；之后数字变化会重新确认并更新路线。
+ *         新一局由 vision_new_round() 清空并丢弃旧缓冲，避免上一局号码复活。
  *   红绿灯：红→绿→黄循环，绿灯/红灯各 3~5s，绿灯后黄灯 2s（视觉端黄灯期发 0）。
  *         只有稳定 GREEN 才返回 GREEN；其他灯色/掉线/号码牌在画面(灯色不可信)
  *         立即视为不可通行；绿灯 age 由 mission 再按安全窗口判断能否发车。
@@ -44,8 +46,9 @@ vision_cfg_t g_visionCfg = {
     .simId              = 1u,   /* 模拟号码牌 1：红方 fieldSide=+1 时岔道走左边 */
     .simLight           = VISION_LIGHT_GREEN, /* 模拟灯色恒为绿灯 */
 
-    .routeConfirmFrames = 3u,   /* 连续 3 个有效帧同号码牌才锁存 */
+    .routeConfirmFrames = 3u,   /* 连续 3 个有效帧同号码牌才确认 */
     .routeMissFrames    = 1u,   /* 确认中允许漏 1 帧；连续 2 帧未识别则重新确认 */
+    .routeSettleMs      = 500u, /* 确认后再稳定 500ms 才报告；给比赛开始的号码切换留窗口 */
     .greenOnFrames      = 3u,   /* 连续 3 个有效帧 GREEN 才确认绿灯 */
     .greenOffFrames     = 2u,   /* 稳定绿时连续 2 帧非绿才撤销，防单帧毛刺 */
     .frameTimeoutMs     = 200u, /* 200ms 没有效帧 = 掉线，高优先级停 */
@@ -72,10 +75,11 @@ static uint8_t        s_idx;                /* 下一个字节写到 s_frame 的
 
 /* ------------------------ 运行状态 ------------------------ */
 /* 号码牌 / 路线 */
-static uint8_t  s_route;            /* 已锁存路线 0/1/2/3 */
+static uint8_t  s_route;            /* 当前确认路线 0/1/2/3（可随新号码更新） */
 static uint8_t  s_route_cand;       /* 确认中的候选号码牌 */
 static uint8_t  s_route_cand_frames;/* 候选已连续出现帧数 */
 static uint8_t  s_route_miss;       /* 候选确认中连续缺帧数 */
+static uint32_t s_route_cand_since_ms; /* 当前候选首帧时刻，算稳定时间用 */
 
 /* 灯色滤波 */
 static uint8_t  s_light;            /* 对外稳定灯色 */
@@ -154,15 +158,16 @@ static uint8_t crc8(const uint8_t *d, uint8_t n)
     return c;
 }
 
-/* 清空号码牌候选（不动已锁存路线） */
+/* 清空号码牌候选（不动当前路线） */
 static void route_candidate_clear(void)
 {
-    s_route_cand        = VISION_ID_NONE;
-    s_route_cand_frames = 0u;
-    s_route_miss        = 0u;
+    s_route_cand          = VISION_ID_NONE;
+    s_route_cand_frames   = 0u;
+    s_route_miss          = 0u;
+    s_route_cand_since_ms = 0u;
 }
 
-/* 清空灯色滤波（不动已锁存路线与最后原始帧，供掉线时使用） */
+/* 清空灯色滤波（不动当前路线与最后原始帧，供掉线时使用） */
 static void light_filter_clear(void)
 {
     s_light             = VISION_LIGHT_NONE;
@@ -173,14 +178,21 @@ static void light_filter_clear(void)
     s_light_cand_ms     = 0u;
 }
 
-/* 号码牌逻辑：多帧确认后锁存，之后不再改 */
+/* 号码牌逻辑：
+ *  - 当前路线是“最近一次确认的数字”，不是上电后第一个数字的永久锁存；
+ *    数字变化时重新按 routeConfirmFrames + routeSettleMs 确认后更新。
+ *  - id=0 不清当前路线（号码牌暂时离开画面不应把路线抹掉）；
+ *    但确认候选期间连续漏识别超过 routeMissFrames 会清候选。
+ *  - 和当前路线相同的数字不参与“变更候选”，并把之前积累的其它候选作废。 */
 static void route_update(uint8_t id)
 {
     uint8_t need = at_least_one(g_visionCfg.routeConfirmFrames);
+    uint32_t now = HAL_GetTick();
 
-    if (s_route != VISION_ID_NONE)
+    if ((s_route != VISION_ID_NONE) && (id == s_route))
     {
-        return;                         /* 已锁存：忽略后续任何 ID，包括误识别 */
+        route_candidate_clear();        /* 回到当前路线：取消未完成的变更 */
+        return;
     }
 
     if (id != VISION_ID_NONE)           /* id 已经过 1..3 值域检查 */
@@ -194,14 +206,18 @@ static void route_update(uint8_t id)
         }
         else
         {
-            s_route_cand        = id;   /* 换了数字：从头累计 */
-            s_route_cand_frames = 1u;
+            s_route_cand          = id; /* 换了数字：从头累计 */
+            s_route_cand_frames   = 1u;
+            s_route_cand_since_ms = now;
         }
         s_route_miss = 0u;
 
-        if (s_route_cand_frames >= need)
+        if ((s_route_cand_frames >= need) &&
+            ((g_visionCfg.routeSettleMs == 0u) ||
+             ((uint32_t)(now - s_route_cand_since_ms) >=
+              (uint32_t)g_visionCfg.routeSettleMs)))
         {
-            s_route = id;               /* 锁存（岔道选路只用这个） */
+            s_route = id;               /* 确认/更新路线 */
             route_candidate_clear();    /* 调试显示干净：route 非 0、cand 归 0 */
         }
     }
@@ -408,10 +424,11 @@ void vision_init(void)
     s_tail              = 0u;
     s_state             = ST_WAIT_AA;
     s_idx               = 0u;
-    s_route             = VISION_ID_NONE;
-    s_route_cand        = VISION_ID_NONE;
-    s_route_cand_frames = 0u;
-    s_route_miss        = 0u;
+    s_route               = VISION_ID_NONE;
+    s_route_cand          = VISION_ID_NONE;
+    s_route_cand_frames   = 0u;
+    s_route_miss          = 0u;
+    s_route_cand_since_ms = 0u;
     light_filter_clear();
     s_raw_id            = VISION_ID_NONE;
     s_raw_light         = VISION_LIGHT_NONE;
@@ -436,6 +453,13 @@ void vision_new_round(void)
 {
     route_candidate_clear();
     s_route = VISION_ID_NONE;       /* 新一局重新识别号码牌，上一局路线不残留 */
+
+    /* 丢掉切 AUTO 前已经排队但还没解析的旧串口字节，以及解析到一半的旧帧。
+     * 只清路线不清缓冲的话，vision_poll() 下一拍会把准备阶段/上一局的号码牌
+     * 帧继续喂给状态机，3 帧后旧路线又会“复活”。 */
+    s_tail  = s_head;
+    s_state = ST_WAIT_AA;
+    s_idx   = 0u;
 
     light_filter_clear();           /* 重新确认绿灯，不能沿用上一局绿灯状态 */
     s_online  = 0u;                 /* 等新一局第一帧到达 */
@@ -481,7 +505,7 @@ void vision_poll(void)//循环调用
     }
 
     /* 掉线判断（无符号减法，HAL_GetTick() 回绕也不会误判）：
-     * 掉线立即不可通行，清灯色滤波；已锁存的号码牌路线是历史信息，保留。 */
+     * 掉线立即不可通行，清灯色滤波；已确认的号码牌路线是历史信息，保留。 */
     if ((s_online != 0u) &&
         ((uint32_t)(HAL_GetTick() - s_last_ms) > (uint32_t)g_visionCfg.frameTimeoutMs))
     {

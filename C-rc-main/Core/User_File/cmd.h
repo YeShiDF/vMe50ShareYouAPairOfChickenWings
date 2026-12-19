@@ -33,6 +33,15 @@ extern "C" {
 /* 运动帧的 TYPE，数据区 4 字节：TYPE | vx(int8) | vy(int8) | AUX */
 #define CMD_TYPE_MOTION     0x10
 
+/* 遥控驾驶方案（遥控端不用改，只改这里）：
+ *   0 = 四向平移（原方案）：左右摇杆 = 横移(left)，前后摇杆 = 前后(front)
+ *   1 = 前后 + 旋转（新方案）：前后摇杆 = 前后（满推 ±15%，单独 1.5 倍），
+ *       左右摇杆 = 旋转（2 倍增益，满推 ±20%），横移恒 0；
+ *       leftTurn/rightTurn 按键仍是 ±90% 高速旋转（保留用于耍帅/原地快转）。 */
+#define CMD_DRIVE_SCHEME    1
+/* 新方案下左右摇杆的旋转增益：满推 ±10%(MAX_SPEED_REMOTE_MODE) × 2 = ±20% */
+#define CMD_STICK_ROT_GAIN  2
+
 /* 运行模式。由遥控的 AUX 按键轮换，其它模块（循迹、机械臂）用它判断
  * 现在该不该接管底盘。 */
 typedef enum {

@@ -44,6 +44,9 @@ void chassisSetVelocity(int front,int left,int antiClockWise);
  * ------------------------------------------------------------------------ */
 void chassisSetAutoVelocity(int front, int left, int antiClockWise);
 int32_t chassisGetTravelCounts(void);
+/* 差速转向累计计数：右轮和 - 左轮和（带 wheelDir 符号），+ 表示逆时针/左转。
+ * 用于原地转定角/标定（正转时 right 前、left 后，因此相减为正）。 */
+int32_t chassisGetTurnCounts(void);
 
 //DEBUG func
 extern  int lx,ly;

@@ -58,8 +58,8 @@ static int limitAbs(int n,int *target) {
  *   （四轮都减 trim 即可：前进时右轮 rpm_target 本来是负的，减 trim 就是更快）
  * 只在遥控模式的纯直行（有前进、无旋转、无横移）时更新，其它情况迅速回零。 */
 #define STRAIGHT_TRIM_MAX   40.0f   /* 最多修正 ±40 rpm（约满速的 13%） */
-#define STRAIGHT_TRIM_KI    0.05f   /* 每次 chassisUpdate(5Hz) 的积分系数 */
-#define STRAIGHT_TRIM_KP    0.25f   /* 即时阻尼：转速差的 25% 立刻折成差速修正，
+#define STRAIGHT_TRIM_KI    0.0f   /* 试验：暂时关纠偏，先确认电机本身对不对称 */
+#define STRAIGHT_TRIM_KP    0.0f   /* 即时阻尼：转速差的 25% 立刻折成差速修正，
                                      * 不必等积分慢慢攒，压掉"先左转再右转"的摆动 */
 
 static float s_straightTrim = 0.0f;   /* 积分项（消除稳态差） */
@@ -241,4 +241,22 @@ int32_t chassisGetTravelCounts(void) {
     }
     taskEXIT_CRITICAL();
     return sum;
+}
+
+/* 原地转累计计数：右侧轮和 - 左侧轮和。
+ * 左转（逆时针）时右侧向前、左侧向后，所以差值递增为正，可直接用于定角。 */
+int32_t chassisGetTurnCounts(void) {
+    int32_t right = 0;
+    int32_t left = 0;
+    taskENTER_CRITICAL();
+    for (int i = 0; i < 4; i++) {
+        int32_t c = (int32_t)wheelDir(i) * Motor_GetCount((uint8_t)i);
+        if (i == rightFront || i == rightBack) {
+            right += c;
+        } else {
+            left += c;
+        }
+    }
+    taskEXIT_CRITICAL();
+    return right - left;
 }

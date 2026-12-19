@@ -51,10 +51,10 @@ line_cfg_t g_lineCfg = {
     .confirmFrames     = 2,
 
     /* ---------------- 巡线控制（2026-12-19 按 d=30/W=25 仿真重调，实车继续微调） ---------------- */
-    .baseSpeed         = 25,     /* 先低速：试验起点，稳定后再加 */
-    .minSpeed          = 18,
-    .maxSpeed          = 35,
-    .kp                = 4,
+    .baseSpeed         = 10,     /* 2026-12-20 00:37 用户要求再降一点便于观察：12 -> 10（min 同步 8->7，max 暂保持） */
+    .minSpeed          = 7,      /* 随 baseSpeed 下调，保证离中心时也留一点速度；必须 <= baseSpeed */
+    .maxSpeed          = 16,
+    .kp                = 6,      /* 2026-12-20 00:37 用户要求提高简单巡线旋转力度：4 -> 6（kd 暂不动） */
     .kd                = 24,     /* 误差档位很粗(0/±1/±3)，需要大 kd 补阻尼；实车抖再减 */
     .speedDropPerErr   = 3,
     .rotateMax         = 55,
@@ -62,8 +62,23 @@ line_cfg_t g_lineCfg = {
     .searchDefaultDir  = 1,
     .gapTimeoutMs      = 220,    /* 第二段虚线间隙：最多直行 220ms 等下一段线（降速后需加大） */
     .searchTimeoutMs   = 500,
+    .searchConfirmMs   = 80,     /* 找线看到 M 压线后先停住确认 80ms；防边缘一闪就退出找线导致反复乱转 */
     .pivotSpeed        = 26,
-    .pivotTimeoutMs    = 2000,   /* 实测 26% 转 1400ms≈180°，90°≈700ms；超时留足余量 */
+    .pivotForwardLeft  = 0,      /* 左转不加前进：23:41 日志左转自然前进 608~973 counts，用户反馈左转正常 */
+    .pivotForwardRight = 3,      /* 右转加 3% 前进弧：23:41 日志右转里程和 -92~-111（反向回退），
+                                  * 且探头在车中心前方，右转需要向前补回；先小值试，不行再调。 */
+    .pivotTurnMs       = 730,    /* 定时兜底（pivotTurnCounts=0 才用）；730ms 左右转向计数严重不对称 */
+    .pivotTurnCounts   = 6200,   /* 编码器定角上限：2026-12-19 23:41 日志，7550 counts 时第一左转已转过
+                                  * 约105~130°；左转旋转中约 6200 counts 时探头第一次稳定扫到新线中心
+                                  * (rawBits 0x04/0x0E error=0)，之后到 7550 变成 0x0C(error=-1)；
+                                  * 回调 6200 作为上限（7550 过大，之前 690ms≈80° 的目测标定不可靠） */
+    .pivotMinCounts    = 1500,   /* 最小保护计数；先转过至少1500 counts，再允许“扫到新线中心”提前停。
+                                  * 23:41 日志里不同左转在 5412~7160 counts 扫到新线中心，固定6200会
+                                  * 对部分拐角多转；加此通用线停后按实际线位置结束。 */
+    /* 00:37 用户反馈：第二直角提前转弯；先降速+加强P，观察是否因第一转角后残余偏斜/修正不足导致。
+     * 若仍提前转弯，下一步考虑“转后最小前进距离”或“必须 Center 才重新武装 Branch”。 */
+    .pivotTimeoutMs    = 2000,   /* 硬超时，必须 > pivotTurnMs；编码器/图案模式都靠它兜底 */
+    .cornerRearmMs     = 120,    /* 转后/触发前必须连续稳定看到严格中线 120ms；防斜压线/残留 Branch 反复原地转 */
 
     /* ---------------- 场地与任务流程 ---------------- */
     .fieldSide         = 1,
@@ -106,7 +121,7 @@ line_cfg_t g_lineCfg = {
     .segment2TimeoutMs = 6000,
 
     /* ---------------- 调试模式 ---------------- */
-    .debugMode          = LINE_DBG_FOLLOW, /* 当前测试：起始格直行找线(约300mm) -> 简单巡线(新PD) */
+    .debugMode          = LINE_DBG_CORNER, /* 当前测试：起始格直行找线 -> 简单巡线 -> Branch 自动原地转90° -> 继续巡线 */
     .debugTurnDir       = 1,               /* +1=左转；符号已修正，实车已确认左旋 */
     .debugTurnMs        = 700,             /* 实测 1400ms≈180°，90°≈700ms（备用标定） */
     .debugForwardSpeed  = 30,             /* 直行测试速度 % */

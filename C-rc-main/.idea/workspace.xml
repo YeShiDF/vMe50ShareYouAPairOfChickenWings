@@ -32,13 +32,20 @@
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/arm.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/arm.c" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/chassis.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/chassis.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Core/User_File/chassis.h" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/chassis.h" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/cmd.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/cmd.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Core/User_File/cmd.h" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/cmd.h" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_config.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_config.c" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_config.h" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_config.h" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_control.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_control.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_control.h" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_control.h" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_debug.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_debug.c" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_debug.h" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_debug.h" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_mission.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_mission.c" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_mission.h" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_mission.h" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_task.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_task.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_task.h" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_task.h" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_types.h" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_types.h" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/motor.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/motor.c" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/motor.h" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/motor.h" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/vision.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/vision.c" afterDir="false" />

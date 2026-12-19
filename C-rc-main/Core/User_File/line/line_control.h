@@ -30,6 +30,8 @@ typedef struct {
     int8_t   lastErrorDir;      /* +1 最近一次偏向左边，-1 右边 */
     uint32_t gapSinceMs;
     uint32_t searchSinceMs;
+    uint8_t  foundActive;          /* 找线时看到中间 M 压线，正在静止确认 */
+    uint32_t foundSinceMs;
     uint32_t lostEvents;
 } line_ctrl_t;
 

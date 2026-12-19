@@ -16,7 +16,10 @@
 typedef struct {
     uint32_t seq;                /* 每次 AUTO 周期 +1，用来判断任务有没有在跑 */
     uint32_t tickMs;             /* 最近一次执行的系统 tick(ms) */
-    int32_t  travel;             /* 当前四轮带符号里程和（标定 count 用） */
+    int32_t  travel;             /* 当前四轮带符号里程和（直行/隧道里程标定用） */
+    int32_t  turnCounts;         /* 当前左右差速转向累计计数（右-左，+左转；转向定角标定用） */
+    int32_t  lastPivotCounts;    /* 最近一次原地转的 turnCounts 增量（右-左；用于 90° 定角标定） */
+    uint32_t lastPivotMs;        /* 最近一次原地转实际持续时间 ms（对照 pivotTurnMs/pivotSpeed） */
     uint32_t overrunCount;       /* 10ms 周期超时重同步次数，正常应基本不涨 */
 
     uint8_t  rawBits;            /* 5CH: bit0..4=LL,LM,M,RM,RR；3CH: 最高只用 bit1/2/3=LM,M,RM；1=黑 */

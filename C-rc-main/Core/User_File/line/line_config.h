@@ -44,8 +44,31 @@ typedef struct {
     int8_t   searchDefaultDir;      /* 从未见过偏差就丢线时的找线方向：+1 左，-1 右 */
     uint16_t gapTimeoutMs;          /* 允许跨虚线时，最多直行多久等下一段线出现 */
     uint16_t searchTimeoutMs;       /* 找线超时 -> 停车故障 */
+    uint16_t searchConfirmMs;       /* 找线时看到“中间 M 压线”后，静止确认多久才回 FOLLOW；
+                                     * 防边缘闪一下（如仅 RM 黑/Guide-1）就退出找线、随即又丢线反复乱转；
+                                     * 0=看到即退出（旧行为，不推荐） */
     int8_t   pivotSpeed;            /* 路口/拐角原地转向速度 % */
-    uint16_t pivotTimeoutMs;        /* 原地转向找中线的超时 */
+    int8_t   pivotForwardLeft;      /* 左转时同时叠加的前进速度 %（0=纯原地转）；
+                                     * 传感器在车中心前方，转弯时整车应略微向前画弧，补偿转角后的
+                                     * 纵向/横向偏差。右转有机械回退，见下项。 */
+    int8_t   pivotForwardRight;     /* 右转时同时叠加的前进速度 %；当前实测右转会反向回退
+                                     * （23:41 日志右转四轮里程和 -92~-111，左转 +608~+973），
+                                     * 用小前进弧抵消回退并补上探头前置量。0=纯原地转。 */
+    uint16_t pivotTurnMs;           /* 原地转 90° 的实测时间 ms（620ms≈75°、690ms 仍偏小、750ms≈100~120° -> 730ms）；
+                                     * 仅在 pivotTurnCounts=0 时作为定角方式；
+                                     * 0=退回旧的“探头看到中线就停”行为（不推荐） */
+    int32_t  pivotTurnCounts;       /* 原地转 90° 的最终编码器差速上限（|右轮和-左轮和|）；
+                                     * >0 时计数到上限必停，时间只做 {pivotTimeoutMs 硬超时}；
+                                     * 0=退回 pivotTurnMs 定时（兼容旧行为）。当前上限 6200
+                                     * （23:41 日志：7550 过头到105~130°，约6200 时扫到新线中心）。 */
+    int32_t  pivotMinCounts;        /* 编码器转角的“最小保护计数”：达到后若探头扫到新线中心
+                                     * （rawBits=0x04/Center），可提前结束，不要求走满 pivotTurnCounts；
+                                     * 用于处理不同岔道/左右转角度差异。0=禁用提前线停。
+                                     * 23:41 日志中 7550/6200 固定目标会让部分左转多走~1000 counts。 */
+    uint16_t pivotTimeoutMs;        /* 原地转向的硬超时（必须大于 pivotTurnMs，否则会先超时停车） */
+    uint16_t cornerRearmMs;         /* 直角重新武装的稳定保持时间 ms：必须连续看到严格正常中线
+                                     * （Center 或 Guide|err|<=1）这么久，才允许下一次 Branch 转弯；
+                                     * 0=退回旧行为（单帧 Center/Guide 即武装，容易连续原地转） */
 
     /* ---------------- 场地与任务流程 ---------------- */
     int8_t   fieldSide;             /* +1：红方/建筑区在左；-1：蓝方/建筑区在右（镜像） */
