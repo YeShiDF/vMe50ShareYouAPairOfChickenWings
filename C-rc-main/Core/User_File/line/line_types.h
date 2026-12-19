@@ -93,8 +93,9 @@ typedef struct {
     const line_obs_t *obs;
     int32_t travel;                 /* chassisGetTravelCounts() */
     uint8_t route;                  /* vision_route()：0/1/2/3 */
-    uint8_t light;                  /* vision_light()：0/1/2/3 */
+    uint8_t light;                  /* vision_light()：过滤后的稳定灯色 0/1/2/3 */
     uint8_t visionOnline;           /* vision_online() */
+    uint32_t visionGreenAgeMs;      /* vision_green_age_ms()：稳定绿灯已持续 ms；非绿为 0 */
     line_motion_state_t motion;     /* 运动执行器状态 */
 } line_inputs_t;
 

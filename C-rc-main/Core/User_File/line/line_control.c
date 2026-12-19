@@ -8,14 +8,10 @@
  * 一、探测层：位图 -> 线型 / 连续误差
  * ========================================================================== */
 
-/** 原始线型识别。约定 bit0..4 = LL, LM, M, RM, RR，1 表示黑线。 */
-line_routeType_t routeObserve(const line_frame_t *frame)
+/* 五路原始线型识别：bit0..4 = LL, LM, M, RM, RR，1 表示黑线（原逻辑保持不变） */
+static line_routeType_t routeObserve5ch(uint8_t bits)
 {
-    if (frame == NULL) {
-        return Lost;
-    }
-
-    uint8_t bits = frame->bits & 0x1Fu;
+    bits &= 0x1Fu;
     if (bits == 0u) {
         return Lost;
     }
@@ -57,23 +53,93 @@ line_routeType_t routeObserve(const line_frame_t *frame)
     return Guide;
 }
 
-/** 连续误差：LL/LM/RM/RR 权重 +3/+1/-1/-3，范围 -4..+4；正值=线偏左，应左转。 */
-int8_t routeError(const line_frame_t *frame)
+/* 应急三路原始线型识别：只用 LM(bit1)、M(bit2)、RM(bit3)。
+ * 8 种组合全部有确定含义：
+ *   000 Lost | 100(LM) Branch_L | 010(M) Center | 110(LM+M) Guide(+1)
+ *   001(RM) Branch_R | 101(LM+RM) Cross | 011(M+RM) Guide(-1) | 111 Cross
+ * 注意：三路只有最外侧单侧压线才算 Branch（相当于五路的 3 路黑）；LM+M / M+RM 是普通偏差。 */
+static line_routeType_t routeObserve3ch(uint8_t bits)
+{
+    bits &= (LINE_BIT_LM | LINE_BIT_M | LINE_BIT_RM);
+
+    switch (bits) {
+    case 0u:
+        return Lost;
+    case LINE_BIT_M:
+        return Center;
+    case LINE_BIT_LM:
+        return Branch_L;
+    case LINE_BIT_RM:
+        return Branch_R;
+    case (LINE_BIT_LM | LINE_BIT_M):
+    case (LINE_BIT_M | LINE_BIT_RM):
+        return Guide;
+    case (LINE_BIT_LM | LINE_BIT_RM):
+    case (LINE_BIT_LM | LINE_BIT_M | LINE_BIT_RM):
+    default:
+        return Cross;
+    }
+}
+
+/** 原始线型识别：按 g_lineCfg.sensorMode 选择五路/三路分类器。 */
+line_routeType_t routeObserve(const line_frame_t *frame)
+{
+    if (frame == NULL) {
+        return Lost;
+    }
+
+    if (g_lineCfg.sensorMode == LINE_SENSOR_5CH) {
+        return routeObserve5ch(frame->bits);
+    }
+    return routeObserve3ch(frame->bits);
+}
+
+/** 五路连续误差：LL/LM/RM/RR 权重 +3/+1/-1/-3，范围 -4..+4；正值=线偏左，应左转。 */
+static int8_t routeError5ch(uint8_t bits)
 {
     static const int8_t weight[5] = { 3, 1, 0, -1, -3 };
     int8_t error = 0;
 
-    if (frame == NULL) {
-        return 0;
-    }
-
-    uint8_t bits = frame->bits & 0x1Fu;
+    bits &= 0x1Fu;
     for (uint8_t i = 0; i < 5u; i++) {
         if ((bits & (uint8_t)(1u << i)) != 0u) {
             error = (int8_t)(error + weight[i]);
         }
     }
     return error;
+}
+
+/** 三路连续误差：LM+M=+1，LM only=+3，M=0，M+RM=-1，RM only=-3；
+ * 全黑/外二黑/Lost/未接的 LL/RR 位均按 0 处理。误差尺度贴近五路的 ±3。 */
+static int8_t routeError3ch(uint8_t bits)
+{
+    bits &= (LINE_BIT_LM | LINE_BIT_M | LINE_BIT_RM);
+
+    switch (bits) {
+    case (LINE_BIT_LM | LINE_BIT_M):
+        return 1;
+    case LINE_BIT_LM:
+        return 3;
+    case (LINE_BIT_M | LINE_BIT_RM):
+        return -1;
+    case LINE_BIT_RM:
+        return -3;
+    default:
+        return 0;
+    }
+}
+
+/** 连续误差：正值=线偏左，应左转；按当前传感器模式计算。 */
+int8_t routeError(const line_frame_t *frame)
+{
+    if (frame == NULL) {
+        return 0;
+    }
+
+    if (g_lineCfg.sensorMode == LINE_SENSOR_5CH) {
+        return routeError5ch(frame->bits);
+    }
+    return routeError3ch(frame->bits);
 }
 
 /* 观测去抖状态 */

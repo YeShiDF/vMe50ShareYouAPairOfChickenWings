@@ -3,7 +3,13 @@
 /* ============================================================================
  * 调参总表（上电前重点看这里；g_lineCfg 在 RAM 中，调试器可在运行时直接改）
  * ----------------------------------------------------------------------------
- * 0. 调试单个功能：只改文件末尾的 .debugMode：
+ * 0. 五路/三路切换（新模块已换上，当前用五路）：
+ *      当前 .sensorMode = LINE_SENSOR_5CH：五路全读。
+ *      新模块引脚见 line_sensor.h：LL=PA15、LM=PA12、M=PA11、RM=PC0、RR=PB15。
+ *      若某侧再次故障要应急，只把 .sensorMode 改 LINE_SENSOR_3CH（只读 LM、M、RM，
+ *      LL/RR 不读）；其余控制/任务/调试代码不用动；模块恢复后改回 5CH 即可。
+ *      三路应急时的线型见 line_control.c 的 routeObserve3ch/routeError3ch，默认不启用。
+ * 1. 调试单个功能：只改文件末尾的 .debugMode：
  *      0=LINE_DBG_FULL     完整流程（需视觉）
  *      1=LINE_DBG_MONITOR  车不动，只看 g_lineDbg 的 rawBits/kind/vision
  *      2=LINE_DBG_FOLLOW   简单巡线，不需要视觉/路线
@@ -11,18 +17,34 @@
  *      4=LINE_DBG_TURN     原地转一次，测方向/速度
  *      5=LINE_DBG_FORWARD  直行一次，测编码器 travel
  *      6=LINE_DBG_TUNNEL   只测红绿灯等待 + 隧道直行
- *    每次进入 AUTO 或运行中改 debugMode 都会从该模式的起点重新开始。
- * 1. 速度/转向都是 -100..100 的百分比，由 chassis.c 统一合成四轮。
- * 2. 带 TUNE 的字段与场地/机械强相关，必须实车测量后再定稿：
+ *    每次进入 AUTO 或运行中改 debugMode/sensorMode 都会从起点重新开始；
+ *    每次从非 AUTO 进入 AUTO 还会调用 vision_new_round() 清空上一局的
+ *    号码牌路线和灯色滤波，所以要等新一局号码牌重新确认（约 3 帧）。
+ *    2~5 号调试模式完全不依赖视觉模块；6 号 TUNNEL 需要真实或模拟视觉。
+ * 2. 视觉没接/最后测时：在调试器里改 vision.c 的 g_visionCfg（RAM 变量）：
+ *      - simEnable=1：忽略串口，每 10ms 用 simId/simLight 造一帧模拟数据；
+ *        改 simId=1/2/3 约 30ms 后 g_lineDbg.route 锁存（可测 FULL 岔道）；
+ *        改 simId=0 + simLight=1/2/0/3 测红/绿/黄/未知灯（可测 TUNNEL 等灯）；
+ *        规则同真实帧：ID!=0 时灯色不可信（视为未知），先 simId=0 再看灯。
+ *      - simEnable=0：正常解析 USART2（PA2/PA3，115200）的 6 字节帧。
+ *      - 实测视觉先看 g_lineDbg：visionOnline/visionFrames（在涨）、
+ *        visionBadFrames（不应大量涨）、visionRawId/visionRawLight（模块原值）、
+ *        route/visionRouteCand/visionRouteCandFrames（确认过程）、
+ *        light（过滤后的稳定灯）/visionGreenAgeMs（本轮绿灯年龄）。
+ *   视觉规则参数在 g_visionCfg（routeConfirmFrames/routeMissFrames/
+ *   greenOnFrames/greenOffFrames/frameTimeoutMs），默认值已按规则书设好。
+ * 3. 速度/转向都是 -100..100 的百分比，由 chassis.c 统一合成四轮。
+ * 3. 带 TUNE 的字段与场地/机械强相关，必须实车测量后再定稿：
  *      - fieldSide：红方（建筑区在左）填 +1，蓝方镜像填 -1
  *      - kp/kd/speedDropPerErr/baseSpeed：先低速跟稳直线和弯，再提速
  *      - pivotSpeed/pivotTimeoutMs：原地转时要能看到中线且不冲过头
  *      - circleIgnoreExits/circleExitDir：绕圈出口分支的实际传感器图案
  *      - toTunnelCounts/tunnelCounts/segment2Counts：用实测 g_lineDbg.travel 填
- * 3. 任何阶段超时都会进入 FAULT / debugStopped（输出 0），不会回退到"继续巡线"。
+ * 4. 任何阶段超时都会进入 FAULT / debugStopped（输出 0），不会回退到"继续巡线"。
  * ========================================================================== */
 line_cfg_t g_lineCfg = {
     /* ---------------- 传感器与观测 ---------------- */
+    .sensorMode        = LINE_SENSOR_5CH, /* 新模块已换回五路；再次故障可改 LINE_SENSOR_3CH 应急 */
     .sensorActiveLow   = 0,
     .confirmFrames     = 2,
 
@@ -59,6 +81,10 @@ line_cfg_t g_lineCfg = {
 
     .transferHoldMs    = 300,
     .greenConfirmMs    = 120,
+    /* 规则：绿灯阶段 3~5s，之后黄灯缓冲 2s 才变红。只在绿灯刚亮不久发车：
+     * 默认 1200ms 的最坏情况仍有 (3000-1200)+2000 = 3.8s 才变红，足够进隧道；
+     * 到达时已绿太久不会硬冲，等红->下一轮绿。调大更容易走但变红余量变小。 */
+    .tunnelGreenMaxAgeMs = 1200,
     .tunnelWaitTimeoutMs = 15000,
 
     .tunnelSpeed       = 30,

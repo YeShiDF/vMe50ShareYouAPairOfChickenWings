@@ -206,8 +206,13 @@ void lineDebugStep(line_debug_t *d, const line_inputs_t *in, line_intent_t *it)
             return;
         }
 
-        uint8_t green = ((in->visionOnline != 0u) &&
-                         (in->light == VISION_LIGHT_GREEN)) ? 1u : 0u;
+        /* 与完整流程共用同一判定：在线 + 稳定绿灯 + 绿灯年龄在安全窗口内 */
+        uint8_t green = 0u;
+        if ((in->visionOnline != 0u) && (in->light == VISION_LIGHT_GREEN) &&
+            ((g_lineCfg.tunnelGreenMaxAgeMs == 0u) ||
+             (in->visionGreenAgeMs <= (uint32_t)g_lineCfg.tunnelGreenMaxAgeMs))) {
+            green = 1u;
+        }
         if (green != 0u) {
             if (d->greenActive == 0u) {
                 d->greenActive = 1u;

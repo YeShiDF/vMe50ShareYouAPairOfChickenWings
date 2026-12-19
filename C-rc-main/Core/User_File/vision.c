@@ -1,14 +1,24 @@
 /* ============================================================
- * vision.c —— 视觉串口接收与解析
+ * vision.c —— 视觉串口接收、协议解析与规则滤波
  *
  * 数据流：
- *   USART2 中断 → HAL_UART_RxCpltCallback → vision_push_byte()
+ *   USART2 中断 → vision_uart_rx_cplt() → vision_push_byte()
  *                                              ↓ 环形缓冲
- *   主循环 → vision_poll() → 取出字节 → 状态机解帧 → CRC 校验
- *                                              ↓
- *                                       锁存路线 / 更新灯色
+ *   line 任务每 10ms → vision_poll() → 取字节 → 状态机解帧 → CRC 校验
+ *                                        → 号码牌确认/锁存
+ *                                        → 灯色去抖/绿灯起始记录
+ *                                        → 掉线判定
  *
- * 全模块只有这几个函数对外，其余都是 static，外部改不了内部状态。
+ * 规则依据（萝卜杯规则手册 v1.0）：
+ *   选路：号码牌随机显示 1~3；1=靠近建筑区，2=中间，3=靠近中轴线。
+ *         这里连续 routeConfirmFrames 个有效帧都是同一个数字才锁存，避免
+ *         单帧误识别把整局路线选错；锁存后不再改，vision_new_round() 清。
+ *   红绿灯：红→绿→黄循环，绿灯/红灯各 3~5s，绿灯后黄灯 2s（视觉端黄灯期发 0）。
+ *         只有稳定 GREEN 才返回 GREEN；其他灯色/掉线/号码牌在画面(灯色不可信)
+ *         立即视为不可通行；绿灯 age 由 mission 再按安全窗口判断能否发车。
+ *
+ * 全模块外部只通过 vision.h 的接口访问；调试直接看 g_visionCfg 和
+ * g_lineDbg（line 任务把本模块 getter 的结果抄进去）。
  * ============================================================ */
 
 #include "vision.h"
@@ -21,12 +31,25 @@
 #define FRAME_HEAD0         0xAAu   /* 帧头第 1 字节 */
 #define FRAME_HEAD1         0x55u   /* 帧头第 2 字节 */
 #define FRAME_LEN_FIELD     0x02u   /* LEN 字段固定值 */
-#define VISION_TIMEOUT_MS   200u    /* 超过这么久没帧 = 掉线 */
+
+/* ------------------------ 运行时可调配置 ------------------------ */
+vision_cfg_t g_visionCfg = {
+    .simEnable          = 0u,   /* 0=正常串口；没有视觉模块调试时改 1 */
+    .simId              = 0u,
+    .simLight           = 0u,
+
+    .routeConfirmFrames = 3u,   /* 连续 3 个有效帧同号码牌才锁存 */
+    .routeMissFrames    = 1u,   /* 确认中允许漏 1 帧；连续 2 帧未识别则重新确认 */
+    .greenOnFrames      = 3u,   /* 连续 3 个有效帧 GREEN 才确认绿灯 */
+    .greenOffFrames     = 2u,   /* 稳定绿时连续 2 帧非绿才撤销，防单帧毛刺 */
+    .frameTimeoutMs     = 200u, /* 200ms 没有效帧 = 掉线，高优先级停 */
+};
 
 /* ------------------------ 环形缓冲 ------------------------ */
 static uint8_t           s_ring[RX_RING_SIZE];
 static volatile uint16_t s_head;    /* 写指针：只有中断会改 */
 static volatile uint16_t s_tail;    /* 读指针：只有主循环会改 */
+static uint8_t           s_rx_byte; /* USART2 单字节中断接收落点 */
 
 /* ------------------------ 解析状态 ------------------------ */
 typedef enum
@@ -41,15 +64,37 @@ static vision_state_t s_state;              /* 当前状态 */
 static uint8_t        s_frame[FRAME_LEN];   /* 拼装中的帧 */
 static uint8_t        s_idx;                /* 下一个字节写到 s_frame 的位置 */
 
-/* ------------------------ 解析结果 ------------------------ */
-static uint8_t  s_route;        /* 锁存后的路线 */
-static uint8_t  s_light;        /* 当前灯色 */
-static uint8_t  s_online;       /* 是否在线 */
-static uint32_t s_last_ms;      /* 最近一次有效帧的时刻 */
+/* ------------------------ 运行状态 ------------------------ */
+/* 号码牌 / 路线 */
+static uint8_t  s_route;            /* 已锁存路线 0/1/2/3 */
+static uint8_t  s_route_cand;       /* 确认中的候选号码牌 */
+static uint8_t  s_route_cand_frames;/* 候选已连续出现帧数 */
+static uint8_t  s_route_miss;       /* 候选确认中连续缺帧数 */
+
+/* 灯色滤波 */
+static uint8_t  s_light;            /* 对外稳定灯色 */
+static uint8_t  s_light_cand;       /* 非绿状态下累计中的候选灯色 */
+static uint8_t  s_light_cand_frames;
+static uint8_t  s_light_off_frames; /* 稳定 GREEN 时连续非绿帧数 */
+static uint32_t s_green_start_ms;   /* 本轮绿灯首帧时刻（稳定 GREEN 时有效） */
+static uint32_t s_light_cand_ms;    /* 首个候选 GREEN 帧的时刻 */
+
+/* 最近有效帧与统计 */
+static uint8_t  s_raw_id;
+static uint8_t  s_raw_light;
+static uint8_t  s_online;
+static uint32_t s_last_ms;
+static uint32_t s_frame_count;
+static uint32_t s_bad_count;
 
 /* ============================================================
  * 内部函数
  * ============================================================ */
+
+static uint8_t at_least_one(uint8_t n)
+{
+    return (n == 0u) ? 1u : n;
+}
 
 /* 入队：中断里调用，满了就丢弃，绝不等待 */
 static void ring_push(uint8_t b)
@@ -103,39 +148,175 @@ static uint8_t crc8(const uint8_t *d, uint8_t n)
     return c;
 }
 
-/* 收满 6 字节：校验 + 更新结果 */
-static void vision_on_frame(void)
+/* 清空号码牌候选（不动已锁存路线） */
+static void route_candidate_clear(void)
 {
-    uint8_t id;
-    uint8_t light;
+    s_route_cand        = VISION_ID_NONE;
+    s_route_cand_frames = 0u;
+    s_route_miss        = 0u;
+}
 
-    if (crc8(&s_frame[2], 3u) != s_frame[5])   /* 校验 LEN/ID/LIGHT */
+/* 清空灯色滤波（不动已锁存路线与最后原始帧，供掉线时使用） */
+static void light_filter_clear(void)
+{
+    s_light             = VISION_LIGHT_NONE;
+    s_light_cand        = VISION_LIGHT_NONE;
+    s_light_cand_frames = 0u;
+    s_light_off_frames  = 0u;
+    s_green_start_ms    = 0u;
+    s_light_cand_ms     = 0u;
+}
+
+/* 号码牌逻辑：多帧确认后锁存，之后不再改 */
+static void route_update(uint8_t id)
+{
+    uint8_t need = at_least_one(g_visionCfg.routeConfirmFrames);
+
+    if (s_route != VISION_ID_NONE)
     {
-        return;                                /* 坏帧直接丢 */
+        return;                         /* 已锁存：忽略后续任何 ID，包括误识别 */
     }
 
-    id    = s_frame[3];
-    light = s_frame[4];
-
-    if ((id > 3u) || (light > 3u))             /* 值域保护 */
+    if (id != VISION_ID_NONE)           /* id 已经过 1..3 值域检查 */
     {
+        if (s_route_cand == id)
+        {
+            if (s_route_cand_frames < 255u)
+            {
+                s_route_cand_frames++;
+            }
+        }
+        else
+        {
+            s_route_cand        = id;   /* 换了数字：从头累计 */
+            s_route_cand_frames = 1u;
+        }
+        s_route_miss = 0u;
+
+        if (s_route_cand_frames >= need)
+        {
+            s_route = id;               /* 锁存（岔道选路只用这个） */
+            route_candidate_clear();    /* 调试显示干净：route 非 0、cand 归 0 */
+        }
+    }
+    else if (s_route_cand != VISION_ID_NONE)
+    {
+        /* 候选期间的 id=0 帧：允许短暂漏识别，连续超过 routeMissFrames 才重置 */
+        if (s_route_miss < 255u)
+        {
+            s_route_miss++;
+        }
+        if (s_route_miss > g_visionCfg.routeMissFrames)
+        {
+            route_candidate_clear();
+        }
+    }
+}
+
+/* 灯色逻辑：
+ *  - 稳定 GREEN：必须连续 greenOffFrames 个非绿有效帧才撤销（防单帧丢识别/毛刺）；
+ *    撤销时立即输出新的非绿灯色，green age 清零。
+ *  - 非 GREEN：非绿灯色立即反映（RED/黄/未知绝不停留在旧绿）；
+ *    要返回 GREEN，必须连续 greenOnFrames 个有效帧都是 GREEN；
+ *    green_start 记首个 GREEN 候选帧的时刻（比确认时刻更早，age 偏保守）。 */
+static void light_update(uint8_t raw)
+{
+    uint8_t on_need  = at_least_one(g_visionCfg.greenOnFrames);
+    uint8_t off_need = at_least_one(g_visionCfg.greenOffFrames);
+    uint32_t now = HAL_GetTick();
+
+    if (s_light == VISION_LIGHT_GREEN)
+    {
+        if (raw == VISION_LIGHT_GREEN)
+        {
+            s_light_off_frames = 0u;
+            return;
+        }
+
+        if (s_light_off_frames < 255u)
+        {
+            s_light_off_frames++;
+        }
+        if (s_light_off_frames >= off_need)
+        {
+            s_light              = raw; /* raw 非绿：红/黄/未知 */
+            s_light_off_frames   = 0u;
+            s_green_start_ms     = 0u;
+            s_light_cand         = raw;
+            s_light_cand_frames  = 0u;
+        }
         return;
     }
 
-    s_last_ms = HAL_GetTick();                 /* 刷新在线时刻 */
+    /* 当前稳定状态不是 GREEN */
+    if (raw == VISION_LIGHT_GREEN)
+    {
+        if (s_light_cand == VISION_LIGHT_GREEN)
+        {
+            if (s_light_cand_frames < 255u)
+            {
+                s_light_cand_frames++;
+            }
+        }
+        else
+        {
+            s_light_cand        = VISION_LIGHT_GREEN;
+            s_light_cand_frames = 1u;
+            s_light_cand_ms     = now;  /* 首个 GREEN 帧时刻 */
+        }
+
+        if (s_light_cand_frames >= on_need)
+        {
+            s_light            = VISION_LIGHT_GREEN;
+            s_green_start_ms   = s_light_cand_ms;
+            s_light_off_frames = 0u;
+        }
+    }
+    else
+    {
+        s_light             = raw;      /* 非绿立即生效，不保持旧值 */
+        s_light_cand        = raw;
+        s_light_cand_frames = 0u;
+        s_green_start_ms    = 0u;
+    }
+}
+
+/* 一帧通过 CRC 和值域检查后的统一处理（真实串口帧与模拟帧共用） */
+static void vision_apply_payload(uint8_t id, uint8_t light)
+{
+    uint8_t trusted_light;
+
+    if ((id > 3u) || (light > 3u))      /* 值域保护：扩展帧/坏值丢弃 */
+    {
+        s_bad_count++;
+        return;
+    }
+
+    s_last_ms = HAL_GetTick();
     s_online  = 1u;
+    s_frame_count++;
 
-    /* 规则一：路线读到非 0 就锁死，之后不再改 */
-    if ((s_route == VISION_ID_NONE) && (id != VISION_ID_NONE))
+    s_raw_id = id;
+
+    /* 规则二：号码牌在画面时（ID!=0）灯色不可信，按未知即不可通行处理，
+     * 不能沿用上一帧的 GREEN 让 mission 误以为还能走。 */
+    trusted_light = (id == VISION_ID_NONE) ? light : VISION_LIGHT_NONE;
+    s_raw_light   = trusted_light;
+
+    route_update(id);
+    light_update(trusted_light);
+}
+
+/* 收满 6 字节：CRC 校验后交给统一处理 */
+static void vision_on_frame(void)
+{
+    if (crc8(&s_frame[2], 3u) != s_frame[5])   /* 校验 LEN/ID/LIGHT */
     {
-        s_route = id;
+        s_bad_count++;                         /* 坏帧直接丢，不刷新在线时刻 */
+        return;
     }
 
-    /* 规则二：只有号码牌不在画面时，灯色才可信 */
-    if (id == VISION_ID_NONE)
-    {
-        s_light = light;
-    }
+    vision_apply_payload(s_frame[3], s_frame[4]);
 }
 
 /* 喂 1 个字节给状态机 */
@@ -205,18 +386,23 @@ static void vision_feed(uint8_t b)
  * 对外接口
  * ============================================================ */
 
-static uint8_t  s_rx_byte;      /* USART2 单字节中断接收落点 */
-
 void vision_init(void)
 {
-    s_head    = 0u;
-    s_tail    = 0u;
-    s_state   = ST_WAIT_AA;
-    s_idx     = 0u;
-    s_route   = VISION_ID_NONE;
-    s_light   = VISION_LIGHT_NONE;
-    s_online  = 0u;
-    s_last_ms = 0u;
+    s_head              = 0u;
+    s_tail              = 0u;
+    s_state             = ST_WAIT_AA;
+    s_idx               = 0u;
+    s_route             = VISION_ID_NONE;
+    s_route_cand        = VISION_ID_NONE;
+    s_route_cand_frames = 0u;
+    s_route_miss        = 0u;
+    light_filter_clear();
+    s_raw_id            = VISION_ID_NONE;
+    s_raw_light         = VISION_LIGHT_NONE;
+    s_online            = 0u;
+    s_last_ms           = 0u;
+    s_frame_count       = 0u;
+    s_bad_count         = 0u;
 }
 
 void vision_start(void)
@@ -228,6 +414,17 @@ void vision_start(void)
     HAL_NVIC_SetPriority(USART2_IRQn, 6, 0);
     HAL_NVIC_EnableIRQ(USART2_IRQn);
     (void)HAL_UART_Receive_IT(&huart2, &s_rx_byte, 1);
+}
+
+void vision_new_round(void)
+{
+    route_candidate_clear();
+    s_route = VISION_ID_NONE;       /* 新一局重新识别号码牌，上一局路线不残留 */
+
+    light_filter_clear();           /* 重新确认绿灯，不能沿用上一局绿灯状态 */
+    s_online  = 0u;                 /* 等新一局第一帧到达 */
+    s_raw_id  = VISION_ID_NONE;
+    s_raw_light = VISION_LIGHT_NONE;
 }
 
 void vision_uart_rx_cplt(void)
@@ -253,15 +450,27 @@ void vision_poll(void)//循环调用
 
     while (ring_pop(&b) != 0)       /* 把缓冲里的字节全部处理掉 */
     {
-        vision_feed(b);
+        if (g_visionCfg.simEnable == 0u)
+        {
+            vision_feed(b);
+        }
+        /* simEnable=1 时丢弃真实串口字节，避免模拟结束后旧数据突然参与解析 */
     }
 
-    /* 掉线判断：无符号减法，HAL_GetTick() 回绕也不会误判 */
+    if (g_visionCfg.simEnable != 0u)
+    {
+        /* 每个 10ms poll 当一帧模拟数据；值域检查与真实帧完全一致 */
+        vision_apply_payload(g_visionCfg.simId, g_visionCfg.simLight);
+    }
+
+    /* 掉线判断（无符号减法，HAL_GetTick() 回绕也不会误判）：
+     * 掉线立即不可通行，清灯色滤波；已锁存的号码牌路线是历史信息，保留。 */
     if ((s_online != 0u) &&
-        ((uint32_t)(HAL_GetTick() - s_last_ms) > VISION_TIMEOUT_MS))
+        ((uint32_t)(HAL_GetTick() - s_last_ms) > (uint32_t)g_visionCfg.frameTimeoutMs))
     {
         s_online = 0u;
-        s_light  = VISION_LIGHT_NONE;   /* 掉线：灯色清零，不许再走 */
+        route_candidate_clear();
+        light_filter_clear();
     }
 }
 
@@ -278,4 +487,43 @@ uint8_t vision_light(void)
 uint8_t vision_online(void)
 {
     return s_online;
+}
+
+uint8_t vision_raw_id(void)
+{
+    return s_raw_id;
+}
+
+uint8_t vision_raw_light(void)
+{
+    return s_raw_light;
+}
+
+uint8_t vision_route_cand(void)
+{
+    return s_route_cand;
+}
+
+uint8_t vision_route_cand_frames(void)
+{
+    return s_route_cand_frames;
+}
+
+uint32_t vision_green_age_ms(void)
+{
+    if (s_light != VISION_LIGHT_GREEN)
+    {
+        return 0u;
+    }
+    return (uint32_t)(HAL_GetTick() - s_green_start_ms);
+}
+
+uint32_t vision_frames(void)
+{
+    return s_frame_count;
+}
+
+uint32_t vision_bad_frames(void)
+{
+    return s_bad_count;
 }

@@ -131,6 +131,22 @@ void lineMissionFault(line_mission_t *m, uint8_t faultCode)
     m->state = LINE_STATE_FAULT;
 }
 
+/* 等灯/过隧道判定：视觉在线 + 稳定绿灯 + 还在本轮绿灯的安全发车窗口内。
+ * vision 层已经滤掉单帧误识别、号码牌占画面和掉线；这里再限制绿灯年龄，
+ * 避免到达时绿灯已经持续很久（快变红）仍发车，导致未完全进入隧道就变红。
+ * tunnelGreenMaxAgeMs=0 表示关闭年龄限制（不推荐）。 */
+static uint8_t tunnelGreenUsable(const line_inputs_t *in)
+{
+    if ((in->visionOnline == 0u) || (in->light != VISION_LIGHT_GREEN)) {
+        return 0u;
+    }
+    if ((g_lineCfg.tunnelGreenMaxAgeMs != 0u) &&
+        (in->visionGreenAgeMs > (uint32_t)g_lineCfg.tunnelGreenMaxAgeMs)) {
+        return 0u;
+    }
+    return 1u;
+}
+
 /* 原地转结束条件：中线或轻微偏差的 Guide 被确认（不能停在 Cross/Branch 上） */
 static uint8_t pivotDone(const line_obs_t *obs)
 {
@@ -343,8 +359,9 @@ void lineMissionStep(line_mission_t *m, const line_inputs_t *in, line_intent_t *
         return;
 
     case LINE_STATE_TUNNEL_WAIT: {
-        uint8_t green = ((in->visionOnline != 0u) &&
-                         (in->light == VISION_LIGHT_GREEN)) ? 1u : 0u;
+        /* 不满足（红灯/黄灯=0/未知/掉线/号码牌在画面/绿灯已太老）都清零重计，
+         * 下一轮稳定绿灯从新起点重新确认 */
+        uint8_t green = tunnelGreenUsable(in);
         if (green != 0u) {
             if (m->greenActive == 0u) {
                 m->greenActive = 1u;

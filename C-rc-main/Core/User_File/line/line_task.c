@@ -34,6 +34,7 @@ static line_motion_t  s_motion;
 static line_debug_t   s_debug;
 static line_intent_kind_t s_prevIntent;
 static line_debug_mode_t  s_activeMode;
+static line_sensor_mode_t s_activeSensorMode;
 static uint8_t        s_wasAuto;
 /* 全局符号，调试器直接看 g_lineDbg 即可（不必调用 lineDbgGet） */
 line_dbg_t g_lineDbg;
@@ -52,16 +53,32 @@ static void resyncIfLate(uint32_t *wake, uint32_t period)
     }
 }
 
-/* 进入 AUTO 或切换 debugMode 时，把所有运行状态清到起点 */
+/* 进入 AUTO / 切换 debugMode / 切换 sensorMode 时，把所有运行状态清到起点 */
 static void resetRuntime(void)
 {
     s_activeMode = lineDebugCurrentMode();
+    s_activeSensorMode = lineSensorMode();
     motionInit(&s_motion);
     lineControlStop(&s_ctrl);
     lineObserveReset();
     lineDebugReset(&s_debug);
     lineMissionInit(&s_mission);
     s_prevIntent = LINE_INTENT_HOLD;
+}
+
+/* 把 vision 的过滤结果/调试信息抄进快照，AUTO 与待机两条路径共用 */
+static void dbgFillVision(void)
+{
+    g_lineDbg.route = vision_route();
+    g_lineDbg.light = vision_light();
+    g_lineDbg.visionOnline = vision_online();
+    g_lineDbg.visionRawId = vision_raw_id();
+    g_lineDbg.visionRawLight = vision_raw_light();
+    g_lineDbg.visionRouteCand = vision_route_cand();
+    g_lineDbg.visionRouteCandFrames = vision_route_cand_frames();
+    g_lineDbg.visionGreenAgeMs = vision_green_age_ms();
+    g_lineDbg.visionFrames = vision_frames();
+    g_lineDbg.visionBadFrames = vision_bad_frames();
 }
 
 static void dbgUpdate(uint32_t now, int32_t travel, const line_frame_t *f,
@@ -79,16 +96,44 @@ static void dbgUpdate(uint32_t now, int32_t travel, const line_frame_t *f,
     g_lineDbg.intentKind = it->kind;
     g_lineDbg.motionState = motionStatus(&s_motion);
     g_lineDbg.debugMode = s_activeMode;
+    g_lineDbg.sensorMode = s_activeSensorMode;
     g_lineDbg.debugStopped = s_debug.stopped;
-    g_lineDbg.route = vision_route();
-    g_lineDbg.light = vision_light();
-    g_lineDbg.visionOnline = vision_online();
+    dbgFillVision();
     g_lineDbg.faultCode = (s_activeMode == LINE_DBG_FULL)
                               ? (line_fault_t)s_mission.faultCode
                               : s_debug.faultCode;
     g_lineDbg.faultOrigin = s_mission.faultOrigin;
     g_lineDbg.cmdFront = cmd->front;
     g_lineDbg.cmdRotate = cmd->rotate;
+}
+
+/* 非 AUTO（待机/遥控）也刷新传感器与视觉快照，方便不启动电机时直接看 rawBits。
+ * 这个分支只读 GPIO/视觉并写 g_lineDbg，不调用底盘写接口，不会让车动。 */
+static void dbgUpdateIdle(uint32_t now, int32_t travel, const line_frame_t *f,
+                          const line_obs_t *obs)
+{
+    line_debug_mode_t mode = lineDebugCurrentMode();
+
+    g_lineDbg.seq++;
+    g_lineDbg.tickMs = now;
+    g_lineDbg.travel = travel;
+    g_lineDbg.rawBits = f->bits;
+    g_lineDbg.kind = obs->kind;
+    g_lineDbg.error = obs->error;
+    g_lineDbg.ctrlState = s_ctrl.state;
+    g_lineDbg.missionState = LINE_STATE_WAIT_ROUTE;
+    g_lineDbg.intentKind = LINE_INTENT_HOLD;
+    g_lineDbg.motionState = motionStatus(&s_motion);
+    g_lineDbg.debugMode = mode;
+    g_lineDbg.sensorMode = lineSensorMode();
+    g_lineDbg.debugStopped = s_debug.stopped;
+    dbgFillVision();
+    g_lineDbg.faultCode = (mode == LINE_DBG_FULL)
+                              ? (line_fault_t)s_mission.faultCode
+                              : s_debug.faultCode;
+    g_lineDbg.faultOrigin = s_mission.faultOrigin;
+    g_lineDbg.cmdFront = 0;
+    g_lineDbg.cmdRotate = 0;
 }
 
 void StartLineTask(void)
@@ -109,31 +154,25 @@ void StartLineTask(void)
         /* 无论什么模式都收视觉帧，保证切进 AUTO 时路线/灯色是最新的 */
         vision_poll();
 
-        if (cmdGetMode() != CMD_MODE_AUTO) {
+        uint8_t autoMode = (cmdGetMode() == CMD_MODE_AUTO) ? 1u : 0u;
+
+        if (autoMode == 0u) {
             if (s_wasAuto != 0u) {
                 motionAbort(&s_motion);
                 lineControlStop(&s_ctrl);
                 s_prevIntent = LINE_INTENT_HOLD;
                 s_wasAuto = 0u;
-                g_lineDbg.seq++;
-                g_lineDbg.missionState = LINE_STATE_WAIT_ROUTE;
-                g_lineDbg.intentKind = LINE_INTENT_HOLD;
-                g_lineDbg.cmdFront = 0;
-                g_lineDbg.cmdRotate = 0;
             }
-            resyncIfLate(&wake, period);
-            osDelayUntil(wake);
-            continue;
-        }
-
-        if (s_wasAuto == 0u) {
-            /* 每次进入 AUTO 都从干净状态开始；cmd 任务切模式时已把底盘清零 */
+        } else if (s_wasAuto == 0u) {
+            /* 每次进入 AUTO 都从干净状态开始；cmd 任务切模式时已把底盘清零。
+             * 视觉也按"新一局"清号码牌锁存与灯色滤波：上一局路线不会残留，
+             * 下一次出 AUTO 前仍正常收帧，重新确认号码牌与绿灯。 */
+            vision_new_round();
             s_wasAuto = 1u;
             resetRuntime();
-        }
-
-        /* 运行中通过调试器改 g_lineCfg.debugMode：立刻从新模式开头重来 */
-        if (lineDebugCurrentMode() != s_activeMode) {
+        } else if ((lineDebugCurrentMode() != s_activeMode) ||
+                   (lineSensorMode() != s_activeSensorMode)) {
+            /* 运行中通过调试器改 g_lineCfg.debugMode / sensorMode：立刻从新配置重来 */
             resetRuntime();
         }
 
@@ -146,6 +185,13 @@ void StartLineTask(void)
         lineObserve(&frame, &obs);
 
         int32_t travel = chassisGetTravelCounts();
+
+        if (autoMode == 0u) {
+            dbgUpdateIdle(now, travel, &frame, &obs);
+            resyncIfLate(&wake, period);
+            osDelayUntil(wake);
+            continue;
+        }
         line_inputs_t in = {
             .nowMs = now,
             .obs = &obs,
@@ -153,6 +199,7 @@ void StartLineTask(void)
             .route = vision_route(),
             .light = vision_light(),
             .visionOnline = vision_online(),
+            .visionGreenAgeMs = vision_green_age_ms(),
             .motion = motionStatus(&s_motion),
         };
 

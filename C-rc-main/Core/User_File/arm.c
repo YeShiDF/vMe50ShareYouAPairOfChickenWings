@@ -10,10 +10,32 @@
 #define BASE_TOUT  3000u                              // 底座 3 秒无新指令自动停（防 0x00 丢帧）
 #define TOL        8u                                 // 到达限位的判定容差（PWM 单位）
 typedef struct { uint16_t lo, hi; } limit_t;          // 每颗舵机的 PWM 限位结构
-static const limit_t s_lmt[SERVO_NUM] = {             // 限位表：下标 0~3 对应 1~4 号舵机
-    { 1500u, 1500u }, { 1003u, 1588u }, { 1039u, 2119u }, { 1708u, 2020u } // 1号占位; 2号肩1003~1588; 3号肘1039~2119; 4号爪1708~2020
-};                                                    // 限位表结束
-static const uint16_t s_mid[SERVO_NUM] = { 1500u, 1300u, 1579u, 1864u }; // 回中位 PWM（1号占用不参与，2/3/4 号）
+static const limit_t s_lmt[SERVO_NUM] = {
+    {1500u,1500u },
+    { 1871u, 2479u },
+    {500u, 1957u },
+    { 2029u, 2355u }
+    /*1号底座，占位不用*/
+    /* 2号:1871 ~ 2479*/
+    /*3号:500 ~ 1957*/
+    /* 4号:2029 ~ 2355*/
+};// 限位表结束
+static const uint16_t s_mid[SERVO_NUM] = {
+    1500u,
+    (1871u + 2479u) / 2u,
+    (500u + 1957u) / 2u,
+    (2029u + 2355u) / 2u
+    /*1号占位*/
+    /* 2号:2175*/
+    /*3号:1228(1228.5取整)
+    /* 4号:2192*/
+};
+static const uint16_t s_boot[SERVO_NUM] = {
+    1500u,
+    2479u,
+    500u,
+    2192u,
+};
 static const uint8_t s_id[6]  = { 2u, 2u, 3u, 3u, 4u, 4u }; // 指令 0x03~0x08 依次对应舵机号 2,2,3,3,4,4
 static const int8_t  s_dir[6] = { 1, -1, 1, -1, 1, -1 };    // 0x03~0x08 运动方向（+1 往 PWM 大走，-1 往小走）
 static volatile uint8_t s_q[Q_SIZE];                  // 指令码环形队列（可能被其它上下文投递）
@@ -87,13 +109,14 @@ static void handle(uint8_t code)                      // 按指令码执行动�
     if (code == 0x00u) { s_base_cmd = 0u; base_out(0); return; } // 松开：只停底座，不动 2/3/4
     if ((code == 0x09u) || (code == 0x0Au)) { base_stop(); run_stop(); arm_pose(s_mid); } // 回中位/收拢：停底盘+停运动+摆姿态
 }                                                     // 函数结束
-void Arm_Init(UART_HandleTypeDef *huart)              // 初始化函数
-{                                                     // 函数体开始
-    Servo_Init(huart);                                // 把 USART3 句柄交给底层舵机驱动初始化
-    s_head = s_tail = 0u;                             // 清空指令队列
-    s_run_code = 0u;                                  // 复位连续运动状态
-    s_base_cmd = 0u;                                  // 复位底座状态
-}                                                     // 函数结束
+void Arm_Init(UART_HandleTypeDef *huart){
+Servo_Init(huart);
+s_head = s_tail = 0u;
+s_run_code = 0u;
+s_base_cmd = 0u;
+arm_pose(s_boot);
+}
+/*上电摆到初始姿态，只发2/3/4号，耗时POSE_MS=500ms*/
 void Arm_Loop(void)                                   // 主循环周期调用
 {                                                     // 函数体开始
     uint32_t now;                                     // 当前时刻变量

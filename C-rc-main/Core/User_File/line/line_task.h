@@ -19,9 +19,9 @@ typedef struct {
     int32_t  travel;             /* 当前四轮带符号里程和（标定 count 用） */
     uint32_t overrunCount;       /* 10ms 周期超时重同步次数，正常应基本不涨 */
 
-    uint8_t  rawBits;            /* bit0..4 = LL,LM,M,RM,RR；1=黑，先看这个判断传感器 */
+    uint8_t  rawBits;            /* 5CH: bit0..4=LL,LM,M,RM,RR；3CH: 最高只用 bit1/2/3=LM,M,RM；1=黑 */
     line_routeType_t kind;       /* 去抖后的线型：Lost/Center/Guide/Branch_L/Branch_R/Cross */
-    int8_t   error;              /* 原始连续误差 -4..+4；+ 线偏左、应左转 */
+    int8_t   error;              /* 连续误差：5CH为 -4..+4；3CH为 -3/-1/0/+1/+3；+ 线偏左、应左转 */
 
     line_ctrl_state_t ctrlState; /* 巡线控制器状态：STOP/FOLLOW/GAP/SEARCH_LEFT/SEARCH_RIGHT/FAULT */
     line_state_t missionState;   /* 仅 debugMode=LINE_DBG_FULL 有意义 */
@@ -31,11 +31,21 @@ typedef struct {
     line_state_t faultOrigin;    /* 仅完整流程：进入 FAULT 前所在的状态 */
 
     line_debug_mode_t debugMode; /* 当前调试模式：FULL/MONITOR/FOLLOW/CORNER/TURN/FORWARD/TUNNEL */
+    line_sensor_mode_t sensorMode; /* 当前传感器模式：3CH=应急三路（只用LM/M/RM）；5CH=五路 */
     uint8_t  debugStopped;       /* 单测模式：1=已完成或故障停车，输出保持 0 */
 
-    uint8_t  route;              /* vision_route()：0=未识别，1/2/3=锁存路线 */
-    uint8_t  light;              /* vision_light()：0=未知 1=红 2=绿 3=黄 */
-    uint8_t  visionOnline;       /* 1=200ms 内收到过有效视觉帧 */
+    uint8_t  route;              /* vision_route()：0=未锁存，1/2/3=已确认路线（岔道选路用） */
+    uint8_t  light;              /* vision_light()：过滤后的稳定灯色 0未知 1红 2绿 3黄 */
+    uint8_t  visionOnline;       /* 1=frameTimeoutMs 内收到过有效视觉帧 */
+
+    /* 视觉原始/调试信息（最后测视觉模块时先看这里） */
+    uint8_t  visionRawId;        /* 最近有效帧原始号码牌 ID（0/1/2/3；掉线保留最后值） */
+    uint8_t  visionRawLight;     /* 最近有效帧可信灯色（号码牌在画面 ID!=0 时按规则为 0） */
+    uint8_t  visionRouteCand;    /* 未锁存时正在确认的号码牌数字，0=无候选 */
+    uint8_t  visionRouteCandFrames; /* 候选已连续出现帧数；涨不动=视觉识别不稳 */
+    uint32_t visionGreenAgeMs;   /* 稳定绿灯从首帧算起已持续 ms；非绿为 0 */
+    uint32_t visionFrames;       /* 有效视觉帧总数；不涨=接线/波特率/模块问题 */
+    uint32_t visionBadFrames;    /* CRC 错或值域非法帧数；大量增长=干扰/波特率不匹配 */
 
     int8_t   cmdFront;           /* 本拍实际准备提交的前进 % */
     int8_t   cmdRotate;          /* 本拍实际准备提交的转向 %（+左/-右） */

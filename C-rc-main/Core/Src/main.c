@@ -68,6 +68,10 @@ void MX_FREERTOS_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+/* 新模块引脚调试开关：
+ * 1 = 只循环读五路传感器到数组 a[5]，不初始化电机/RTOS（仅看引脚时临时用）
+ * 0 = 正常启动整车；比赛必须为 0 */
+#define LINE_PIN_SCAN_DEBUG 0
 int a[5] = {0};
 /* USER CODE END 0 */
 
@@ -113,12 +117,14 @@ int main(void)
   /* USER CODE BEGIN 2 */
 
 
-  // extern line_sensor_t line_sensor[5];
-  // while (1) {
-  //   for (int i = 0; i < 5; i++) {
-  //     a[i] = HAL_GPIO_ReadPin(line_sensor[i].port, line_sensor[i].pin);
-  //   }
-  // }
+#if LINE_PIN_SCAN_DEBUG
+  extern line_sensor_t line_sensor[5];
+  while (1) {
+    for (int i = 0; i < 5; i++) {
+      a[i] = HAL_GPIO_ReadPin(line_sensor[i].port, line_sensor[i].pin);
+    }
+  }
+#endif
 
   logInfo("Sys:Initializing");
 

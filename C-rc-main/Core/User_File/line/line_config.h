@@ -3,6 +3,15 @@
 
 #include <stdint.h>
 
+/* 传感器路数模式：
+ *   LINE_SENSOR_5CH：五路 LL,LM,M,RM,RR 全读（新模块到货后用这个，原逻辑未改）
+ *   LINE_SENSOR_3CH：应急三路，只读 LM,M,RM；LL/RR 完全不读
+ * 只改 g_lineCfg.sensorMode 即可切换，控制/任务/调试模式共用，无需改其他代码。 */
+typedef enum {
+    LINE_SENSOR_5CH = 0,
+    LINE_SENSOR_3CH = 1,
+} line_sensor_mode_t;
+
 /* 巡线调试模式：只改 g_lineCfg.debugMode 一项，就能绕开视觉/任务状态机单测某一项。
  * 所有模式都只在遥控切到 AUTO 时运行；切走/离开 AUTO 立刻停止。 */
 typedef enum {
@@ -19,6 +28,7 @@ typedef enum {
 /* 所有可调参数集中在这里；g_lineCfg 放在 RAM（不是 const），调试器可直接改。 */
 typedef struct {
     /* ---------------- 传感器与观测 ---------------- */
+    line_sensor_mode_t sensorMode;  /* 当前硬件：5CH=新模块五路正常；故障应急改 3CH（只读LM/M/RM） */
     uint8_t  sensorActiveLow;       /* 0：读到高电平=黑线；1：低电平=黑线 */
     uint8_t  confirmFrames;         /* 线型连续确认帧数；1=不去抖 */
 
@@ -51,7 +61,9 @@ typedef struct {
     int32_t  toTunnelCounts;        /* 绕圈出口到隧道等待点的四轮里程和；0=只认 Cross 标记 */
     uint16_t toTunnelTimeoutMs;     /* 到隧道等待点超时 */
     uint16_t transferHoldMs;        /* 停稳/等待机械臂的最短保持时间 */
-    uint16_t greenConfirmMs;        /* 绿灯需连续保持的时间，防闪烁 */
+    uint16_t greenConfirmMs;        /* 稳定绿灯需连续保持的时间（与 vision 绿帧确认叠加，偏保守） */
+    uint16_t tunnelGreenMaxAgeMs;   /* 绿灯从首次确认帧起的最大年龄；超过则不发车、等下一轮红->绿。
+                                     * 0=不限制（不推荐：可能绿灯快结束时才发车，进隧道前就变红） */
     uint16_t tunnelWaitTimeoutMs;   /* 等灯超时 -> 停车故障 */
     int8_t   tunnelSpeed;           /* 过隧道直行速度 % */
     int32_t  tunnelCounts;          /* 过隧道四轮里程和；<=0 改用 tunnelTimeMs */

@@ -58,6 +58,8 @@ static void test_classify_and_error(void)
 {
     line_frame_t f;
 
+    g_lineCfg.sensorMode = LINE_SENSOR_5CH;   /* 本组用例验证原五路逻辑 */
+
     f = frameOf(0);
     CHECK_EQ(routeObserve(&f), Lost);
     CHECK_EQ(routeError(&f), 0);
@@ -252,6 +254,7 @@ typedef struct {
     uint8_t route;
     uint8_t light;
     uint8_t online;
+    uint32_t greenAgeMs;          /* 传给 mission 的 visionGreenAgeMs */
     line_motion_state_t motion;
     uint32_t now;
 } sim_t;
@@ -274,6 +277,7 @@ static line_intent_t simTick(sim_t *s)
     in.route = s->route;
     in.light = s->light;
     in.visionOnline = s->online;
+    in.visionGreenAgeMs = s->greenAgeMs;
     in.motion = s->motion;
 
     line_intent_t it;
@@ -634,6 +638,71 @@ static void test_mission_tunnel_wait_timeout(void)
     CHECK_EQ(s.m.faultCode, LINE_FAULT_TUNNEL_WAIT_TIMEOUT);
 }
 
+static void test_3ch_classify_and_error(void)
+{
+    line_sensor_mode_t savedMode = g_lineCfg.sensorMode;
+    line_frame_t f;
+    line_obs_t o;
+
+    g_lineCfg.sensorMode = LINE_SENSOR_3CH;
+
+    /* 8 种三路组合（rawBits 只用 bit1/2/3 = LM/M/RM） */
+    f = frameOf(0x00);
+    CHECK_EQ(routeObserve(&f), Lost);
+    CHECK_EQ(routeError(&f), 0);
+
+    f = frameOf(0x02);                 /* LM only */
+    CHECK_EQ(routeObserve(&f), Branch_L);
+    CHECK_EQ(routeError(&f), 3);
+
+    f = frameOf(0x04);                 /* M only */
+    CHECK_EQ(routeObserve(&f), Center);
+    CHECK_EQ(routeError(&f), 0);
+
+    f = frameOf(0x06);                 /* LM+M */
+    CHECK_EQ(routeObserve(&f), Guide);
+    CHECK_EQ(routeError(&f), 1);
+
+    f = frameOf(0x08);                 /* RM only */
+    CHECK_EQ(routeObserve(&f), Branch_R);
+    CHECK_EQ(routeError(&f), -3);
+
+    f = frameOf(0x0C);                 /* M+RM */
+    CHECK_EQ(routeObserve(&f), Guide);
+    CHECK_EQ(routeError(&f), -1);
+
+    f = frameOf(0x0A);                 /* LM+RM，M 白 */
+    CHECK_EQ(routeObserve(&f), Cross);
+    CHECK_EQ(routeError(&f), 0);
+
+    f = frameOf(0x0E);                 /* 全三路黑 */
+    CHECK_EQ(routeObserve(&f), Cross);
+    CHECK_EQ(routeError(&f), 0);
+
+    /* 坏掉的 LL/RR 位即使残留为 1 也必须被忽略 */
+    f = frameOf(0x03);                 /* LL|LM，只看 LM */
+    CHECK_EQ(routeObserve(&f), Branch_L);
+    CHECK_EQ(routeError(&f), 3);
+    f = frameOf(0x1C);                 /* RR|RM|M，只看 RM+M */
+    CHECK_EQ(routeObserve(&f), Guide);
+    CHECK_EQ(routeError(&f), -1);
+
+    /* 观测去抖照常工作：三路时 Branch_R 对应 RM only */
+    lineObserveReset();
+    f = frameOf(0x04);
+    lineObserve(&f, &o);
+    CHECK_EQ(o.kind, Center);
+    f = frameOf(0x08);
+    lineObserve(&f, &o);
+    CHECK_EQ(o.kind, Center);          /* 单帧毛刺不改确认值 */
+    CHECK_EQ(o.rawKind, Branch_R);
+    CHECK_EQ(o.error, -3);
+    lineObserve(&f, &o);
+    CHECK_EQ(o.kind, Branch_R);
+
+    g_lineCfg.sensorMode = savedMode;
+}
+
 static line_intent_t debugTick(line_debug_t *d, line_obs_t *obs, uint32_t *now,
                                uint8_t route, uint8_t light, uint8_t online,
                                line_motion_state_t motion)
@@ -646,6 +715,7 @@ static line_intent_t debugTick(line_debug_t *d, line_obs_t *obs, uint32_t *now,
     in.route = route;
     in.light = light;
     in.visionOnline = online;
+    in.visionGreenAgeMs = 0u;
     in.motion = motion;
     line_intent_t it;
     lineDebugStep(d, &in, &it);
@@ -810,6 +880,110 @@ static void test_debug_modes(void)
     g_lineCfg = saved;
 }
 
+/* 完整流程里的绿灯安全窗口：绿灯已持续超过 tunnelGreenMaxAgeMs 不发车；
+ * 等下一轮绿灯从新起点确认（而不是沿用旧绿灯的确认计时）。 */
+static void test_mission_green_age_window(void)
+{
+    sim_t s;
+    line_intent_t it;
+    simInit(&s);
+    s.route = 2;
+    (void)simTick(&s);
+    s.obs = obsOf(Cross, 0);
+    (void)simTick(&s);
+    (void)simTick(&s);
+    s.obs = obsOf(Center, 0);
+    (void)simTick(&s);
+    s.obs = obsOf(Cross, 0);
+    (void)simTick(&s);
+    s.obs = obsOf(Guide, -1);
+    (void)simTick(&s);
+    s.obs = obsOf(Branch_R, -4);
+    (void)simTick(&s);
+    s.obs = obsOf(Guide, -1);
+    (void)simTick(&s);
+    s.obs = obsOf(Branch_R, -4);
+    (void)simTick(&s);
+    s.obs = obsOf(Center, 0);
+    (void)simTick(&s);
+    s.obs = obsOf(Cross, 0);
+    it = simTick(&s);
+    CHECK_EQ(s.m.state, LINE_STATE_TUNNEL_WAIT);
+    CHECK_EQ(it.kind, LINE_INTENT_HOLD);
+
+    for (int i = 0; i < 40; i++) {
+        (void)simTick(&s);                  /* 满足 transferHoldMs */
+    }
+
+    s.online = 1;
+    s.light = VISION_LIGHT_GREEN;
+    s.greenAgeMs = (uint32_t)g_lineCfg.tunnelGreenMaxAgeMs + 1u;
+
+    /* 绿灯已老：即使连续 30 拍绿灯也不发车（等下一轮红->绿） */
+    for (int i = 0; i < 30; i++) {
+        it = simTick(&s);
+        CHECK_EQ(s.m.state, LINE_STATE_TUNNEL_WAIT);
+        CHECK_EQ(it.kind, LINE_INTENT_HOLD);
+    }
+
+    /* 新绿灯（年龄从首帧重新计）：仍要 greenConfirmMs 连续确认，12 拍不够 */
+    s.greenAgeMs = 100u;
+    for (int i = 0; i < 12; i++) {
+        it = simTick(&s);
+        CHECK_EQ(s.m.state, LINE_STATE_TUNNEL_WAIT);
+        CHECK_EQ(it.kind, LINE_INTENT_HOLD);
+    }
+    it = simTick(&s);                       /* 第 13 拍满 120ms 且 age 才 220ms */
+    CHECK_EQ(s.m.state, LINE_STATE_TUNNEL_CROSS);
+    CHECK_EQ(it.kind, LINE_INTENT_FORWARD);
+    CHECK_EQ(it.speed, g_lineCfg.tunnelSpeed);
+
+    /* 关闭年龄限制（0）：只要稳定绿灯+确认时间够就放行，不再卡 age */
+    simInit(&s);
+    s.route = 2;
+    (void)simTick(&s);
+    s.obs = obsOf(Cross, 0);
+    (void)simTick(&s);
+    (void)simTick(&s);
+    s.obs = obsOf(Center, 0);
+    (void)simTick(&s);
+    s.obs = obsOf(Cross, 0);
+    (void)simTick(&s);
+    s.obs = obsOf(Guide, -1);
+    (void)simTick(&s);
+    s.obs = obsOf(Branch_R, -4);
+    (void)simTick(&s);
+    s.obs = obsOf(Guide, -1);
+    (void)simTick(&s);
+    s.obs = obsOf(Branch_R, -4);
+    (void)simTick(&s);
+    s.obs = obsOf(Center, 0);
+    (void)simTick(&s);
+    s.obs = obsOf(Cross, 0);
+    (void)simTick(&s);
+    CHECK_EQ(s.m.state, LINE_STATE_TUNNEL_WAIT);
+
+    {
+        uint16_t savedAge = g_lineCfg.tunnelGreenMaxAgeMs;
+        g_lineCfg.tunnelGreenMaxAgeMs = 0u;
+        for (int i = 0; i < 40; i++) {
+            (void)simTick(&s);
+        }
+        s.online = 1;
+        s.light = VISION_LIGHT_GREEN;
+        s.greenAgeMs = 5000u;
+        for (int i = 0; i < 12; i++) {
+            it = simTick(&s);
+            CHECK_EQ(s.m.state, LINE_STATE_TUNNEL_WAIT);
+            CHECK_EQ(it.kind, LINE_INTENT_HOLD);
+        }
+        it = simTick(&s);
+        CHECK_EQ(s.m.state, LINE_STATE_TUNNEL_CROSS);
+        CHECK_EQ(it.kind, LINE_INTENT_FORWARD);
+        g_lineCfg.tunnelGreenMaxAgeMs = savedAge;
+    }
+}
+
 int main(void)
 {
     test_classify_and_error();
@@ -819,6 +993,8 @@ int main(void)
     test_mission_happy_path_route1();
     test_mission_route2_straight_and_faults();
     test_mission_tunnel_wait_timeout();
+    test_mission_green_age_window();
+    test_3ch_classify_and_error();
     test_debug_modes();
 
     printf("%s: %d checks, %d failed\n", g_fail ? "FAILED" : "PASS", g_checks, g_fail);
