@@ -149,7 +149,7 @@ cmd_mode_t cmdGetMode(void)
     return (cmd_mode_t)step;
 }
 
-#define MAX_SPEED_REMOTE_MODE 50
+#define MAX_SPEED_REMOTE_MODE 10
 #define GET_REMOTE_MODE_SPEED(perc) ((int8_t)perc * MAX_SPEED_REMOTE_MODE / 100)
 
 /* 机械臂指令只在"变化的那一帧"下发：
@@ -188,10 +188,8 @@ static void cmdExecute(uint8_t* data) {
 
     uint8_t c = data[3] & 0b00000011;
     c = c%3 ? c:0;
-    /* 摇杆前推 = 车头方向：当前接线/安装下内部 front 与摇杆方向相反，
-     * 所以前后、左右都取反（180° 换向；旋转符号不变）。 */
-    chassisSetVelocity(-GET_REMOTE_MODE_SPEED(data[1]),
-        -GET_REMOTE_MODE_SPEED(data[2]),
+    chassisSetVelocity(GET_REMOTE_MODE_SPEED(data[1]),
+        GET_REMOTE_MODE_SPEED(data[2]),
         90*(c>0?(c == 2? -1:1):0));
 
     // uint8_t d[50] = {0};

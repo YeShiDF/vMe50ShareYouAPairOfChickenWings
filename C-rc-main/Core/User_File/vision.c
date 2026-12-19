@@ -33,10 +33,16 @@
 #define FRAME_LEN_FIELD     0x02u   /* LEN 字段固定值 */
 
 /* ------------------------ 运行时可调配置 ------------------------ */
+/* 当前调试配置：
+ *   simEnable=1：真实视觉串口关闭（收到的字节一律丢弃），只用模拟帧；
+ *   simId=1    ：模拟号码牌 1（fieldSide=+1 红方时岔道左转：1=靠近建筑区）；
+ *   simLight=2 ：恒为绿灯（模拟模式下路线与灯色互相独立，不受"号码牌在画面
+ *                时灯色不可信"限制，方便同时模拟选路+恒绿过隧道）。
+ * 切回真实视觉时只改 simEnable=0（其余 simId/simLight 不再生效）。 */
 vision_cfg_t g_visionCfg = {
-    .simEnable          = 0u,   /* 0=正常串口；没有视觉模块调试时改 1 */
-    .simId              = 0u,
-    .simLight           = 0u,
+    .simEnable          = 1u,   /* 1=模拟调试（忽略串口）；接真实视觉时改 0 */
+    .simId              = 1u,   /* 模拟号码牌 1：红方 fieldSide=+1 时岔道走左边 */
+    .simLight           = VISION_LIGHT_GREEN, /* 模拟灯色恒为绿灯 */
 
     .routeConfirmFrames = 3u,   /* 连续 3 个有效帧同号码牌才锁存 */
     .routeMissFrames    = 1u,   /* 确认中允许漏 1 帧；连续 2 帧未识别则重新确认 */
@@ -281,8 +287,11 @@ static void light_update(uint8_t raw)
     }
 }
 
-/* 一帧通过 CRC 和值域检查后的统一处理（真实串口帧与模拟帧共用） */
-static void vision_apply_payload(uint8_t id, uint8_t light)
+/* 一帧通过 CRC 和值域检查后的统一处理（真实串口帧与模拟帧共用）。
+ * light_trusted 由调用方决定：
+ *   真实帧 = 0：按协议"号码牌在画面(ID!=0)时灯色不可信"，强制视为未知；
+ *   模拟帧 = 1：模拟的 simId 与 simLight 互相独立，可同时模拟选路+恒绿。 */
+static void vision_apply_payload(uint8_t id, uint8_t light, uint8_t light_trusted)
 {
     uint8_t trusted_light;
 
@@ -298,10 +307,17 @@ static void vision_apply_payload(uint8_t id, uint8_t light)
 
     s_raw_id = id;
 
-    /* 规则二：号码牌在画面时（ID!=0）灯色不可信，按未知即不可通行处理，
-     * 不能沿用上一帧的 GREEN 让 mission 误以为还能走。 */
-    trusted_light = (id == VISION_ID_NONE) ? light : VISION_LIGHT_NONE;
-    s_raw_light   = trusted_light;
+    if (light_trusted != 0u)
+    {
+        trusted_light = light;
+    }
+    else
+    {
+        /* 规则二：号码牌在画面时（ID!=0）灯色不可信，按未知即不可通行处理，
+         * 不能沿用上一帧的 GREEN 让 mission 误以为还能走。 */
+        trusted_light = (id == VISION_ID_NONE) ? light : VISION_LIGHT_NONE;
+    }
+    s_raw_light = trusted_light;
 
     route_update(id);
     light_update(trusted_light);
@@ -316,7 +332,7 @@ static void vision_on_frame(void)
         return;
     }
 
-    vision_apply_payload(s_frame[3], s_frame[4]);
+    vision_apply_payload(s_frame[3], s_frame[4], 0u);
 }
 
 /* 喂 1 个字节给状态机 */
@@ -459,8 +475,9 @@ void vision_poll(void)//循环调用
 
     if (g_visionCfg.simEnable != 0u)
     {
-        /* 每个 10ms poll 当一帧模拟数据；值域检查与真实帧完全一致 */
-        vision_apply_payload(g_visionCfg.simId, g_visionCfg.simLight);
+        /* 每个 10ms poll 当一帧模拟数据；值域检查与真实帧一致，
+         * 但 simId/simLight 互相独立（见 vision_apply_payload 注释）。 */
+        vision_apply_payload(g_visionCfg.simId, g_visionCfg.simLight, 1u);
     }
 
     /* 掉线判断（无符号减法，HAL_GetTick() 回绕也不会误判）：
@@ -513,6 +530,13 @@ uint32_t vision_green_age_ms(void)
 {
     if (s_light != VISION_LIGHT_GREEN)
     {
+        return 0u;
+    }
+    if (g_visionCfg.simEnable != 0u)
+    {
+        /* 模拟"恒为绿灯"没有红/黄循环，若按真实首帧计时，1.2s 后就会因
+         * tunnelGreenMaxAgeMs 超龄永远不发车。模拟模式统一按"刚变绿"处理，
+         * 只用于把整条流程跑通；真实视觉帧仍严格从首个 GREEN 帧计时。 */
         return 0u;
     }
     return (uint32_t)(HAL_GetTick() - s_green_start_ms);

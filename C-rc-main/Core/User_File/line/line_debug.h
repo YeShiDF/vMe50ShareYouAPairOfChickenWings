@@ -15,6 +15,7 @@ typedef struct {
     line_fault_t faultCode;       /* 非 0 表示本模式异常中止 */
     uint8_t  stopped;             /* 1=本次测试已完成或故障停车，输出保持 0 */
     uint8_t  started;
+    uint8_t  lineSeen;            /* FOLLOW/CORNER：启动后是否已看到过线（0=仍在起始格直行找线） */
     uint8_t  cornerPivot;         /* LINE_DBG_CORNER：正在原地转弯 */
     int8_t   pivotDir;            /* +1 左，-1 右 */
     uint32_t pivotSinceMs;

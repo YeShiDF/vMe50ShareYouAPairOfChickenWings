@@ -306,12 +306,22 @@ void Motor_SpeedLoop(Motor_t *m, float dt_s)
     if (idx >= 0 && idx < MOTOR_NUM) {
         out += s_ff[idx] * m->rpm_target;          /* 比例前馈 */
 
-        if (fabsf(m->rpm_target) <= MOTOR_FF_MIN_RPM) {
-            s_kick[idx] = 0;
-        } else if (fabsf(m->rpm) < MOTOR_FF_ON_RPM) {
-            s_kick[idx] = 1;
-        } else if (fabsf(m->rpm) > MOTOR_FF_OFF_RPM) {
-            s_kick[idx] = 0;
+        {
+            float tgt = fabsf(m->rpm_target);
+            float cur = fabsf(m->rpm);
+            if (tgt <= MOTOR_FF_MIN_RPM) {
+                s_kick[idx] = 0;
+            } else {
+                /* 阈值随目标缩放：原来固定 30/100，目标 60rpm（10% 速度）时
+                 * 起步助力把轮子推过 100 -> 撤助力 -> 掉回 30 -> 再助力，
+                 * 表现是"速度爬升-骤停-再爬升"的极限环。
+                 * 改成 0.25*target 开 / 0.60*target 关（上限仍 30/100）。 */
+                float on  = tgt * 0.25f; if (on  > MOTOR_FF_ON_RPM)  on  = MOTOR_FF_ON_RPM;
+                float off = tgt * 0.60f; if (off > MOTOR_FF_OFF_RPM) off = MOTOR_FF_OFF_RPM;
+                if (off < on + 2.0f) off = on + 2.0f;
+                if (cur < on)        s_kick[idx] = 1;
+                else if (cur > off)  s_kick[idx] = 0;
+            }
         }
 
         if (s_kick[idx]) {

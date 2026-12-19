@@ -317,17 +317,20 @@ static void test_invalid_value_and_sim_mode(void)
     CHECK_EQ(vision_light(), VISION_LIGHT_RED);
     vision_poll(); g_now += 10u;
     CHECK_EQ(vision_light(), VISION_LIGHT_GREEN);
-    CHECK_EQ(vision_green_age_ms(), 30u);
+    /* 模拟恒绿没有红/黄循环：green age 固定按 0（刚变绿）处理，
+     * 否则 FULL 流程会被 tunnelGreenMaxAgeMs 卡住永远不发车 */
+    CHECK_EQ(vision_green_age_ms(), 0u);
 
-    /* 模拟号码牌：走同一套确认规则，且 ID!=0 时 simLight 同样不可信 */
+    /* 模拟号码牌与模拟灯色互相独立：simId 变化不会撤掉 simLight 的绿灯 */
     g_visionCfg.simId = 1u;
     g_visionCfg.simLight = VISION_LIGHT_GREEN;
     vision_poll(); g_now += 10u;
     vision_poll(); g_now += 10u;
     CHECK_EQ(vision_route(), 0u);
-    CHECK_EQ(vision_light(), VISION_LIGHT_NONE);     /* 连续两帧不可信后撤绿 */
+    CHECK_EQ(vision_light(), VISION_LIGHT_GREEN);
     vision_poll(); g_now += 10u;
     CHECK_EQ(vision_route(), 1u);
+    CHECK_EQ(vision_light(), VISION_LIGHT_GREEN);
 
     /* 关闭模拟后不再生成帧；超过超时即掉线 */
     g_visionCfg.simEnable = 0u;

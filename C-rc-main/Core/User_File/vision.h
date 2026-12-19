@@ -25,12 +25,15 @@ extern "C" {
  *           判断是否还在安全发车窗口内。
  *
  * 调试开关（RAM 变量，调试器直接改）：
- *   g_visionCfg.simEnable = 1：不解析串口，改为每个 10ms poll 用
- *   g_visionCfg.simId / simLight 生成一帧模拟数据。未接视觉模块时：
+ *   g_visionCfg.simEnable = 1：不解析串口（真实字节丢弃），改为每个 10ms poll
+ *   用 g_visionCfg.simId / simLight 生成一帧模拟数据。未接视觉模块时：
  *     - 改 simId=1/2/3 连续 3 个周期（30ms）即可看到 vision_route() 锁存；
- *     - 改 simId=0、simLight=1/2/0 即可测红灯停、绿灯确认、黄灯/掉线不可走。
- *   注意模拟帧与真实帧走同一套规则：ID!=0 时 simLight 会被视为不可信。
- *   不想用模拟时保持 simEnable=0。
+ *     - 改 simLight=1/2/0/3 即可测红灯停、绿灯确认、黄灯/未知不可走。
+ *   模拟的 simId 与 simLight 互相独立（真实帧仍遵守"ID!=0 灯色不可信"）；
+ *   模拟绿灯没有红/黄循环，vision_green_age_ms() 在模拟模式恒返回 0，
+ *   这样 FULL 流程用"恒绿"模拟也能过隧道，不会被安全窗口卡死。
+ *   当前工程默认：simEnable=1、simId=1（红方岔道左转）、simLight=2（恒绿）；
+ *   最后测真实模块时只把 g_visionCfg.simEnable 改回 0。
  * ============================================================ */
 
 /* 号码牌取值 */
@@ -89,7 +92,8 @@ uint8_t  vision_raw_id(void);            /* 最近有效帧的原始号码牌 ID
 uint8_t  vision_raw_light(void);         /* 最近有效帧的可信灯色（ID!=0 时为 0） */
 uint8_t  vision_route_cand(void);        /* 未锁存时正在确认的数字，0=无 */
 uint8_t  vision_route_cand_frames(void); /* 该数字已连续出现的帧数 */
-uint32_t vision_green_age_ms(void);      /* 稳定绿灯从首帧算起的毫秒数；非绿返回 0 */
+uint32_t vision_green_age_ms(void);      /* 稳定绿灯从首帧算起的毫秒数；非绿返回 0；
+                                          * 模拟模式(simEnable=1)恒返回 0（视为刚变绿） */
 uint32_t vision_frames(void);            /* 收到的有效帧总数（不涨=串口/接线问题） */
 uint32_t vision_bad_frames(void);        /* CRC 错或值域非法的帧数 */
 

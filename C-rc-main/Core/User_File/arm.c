@@ -12,8 +12,8 @@
 typedef struct { uint16_t lo, hi; } limit_t;          // 每颗舵机的 PWM 限位结构
 static const limit_t s_lmt[SERVO_NUM] = {
     {1500u,1500u },
-    { 1871u, 2479u },
-    {500u, 1957u },
+    { 1200u, 2479u },
+    {300u, 2100u },
     { 2029u, 2355u }
     /*1号底座，占位不用*/
     /* 2号:1871 ~ 2479*/

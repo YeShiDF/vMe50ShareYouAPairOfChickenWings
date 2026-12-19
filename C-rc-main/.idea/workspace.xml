@@ -30,29 +30,21 @@
   <component name="ChangeListManager">
     <list default="true" id="c39f339f-854e-47d8-8d0b-ceac3db1f4ff" name="更改" comment="">
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/C-rc-main.ioc" beforeDir="false" afterPath="$PROJECT_DIR$/C-rc-main.ioc" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/CMakeLists.txt" beforeDir="false" afterPath="$PROJECT_DIR$/CMakeLists.txt" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Core/Src/gpio.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/Src/gpio.c" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Core/Src/main.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/Src/main.c" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Core/Src/usart.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/Src/usart.c" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/arm.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/arm.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Core/User_File/chassis.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/chassis.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Core/User_File/cmd.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/cmd.c" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_config.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_config.c" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_config.h" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_config.h" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_control.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_control.c" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_debug.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_debug.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_debug.h" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_debug.h" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_mission.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_mission.c" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_sensor.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_sensor.c" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_sensor.h" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_sensor.h" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_task.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_task.c" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_task.h" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_task.h" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_types.h" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_types.h" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Core/User_File/line/line_mission.h" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/line/line_mission.h" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Core/User_File/motor.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/motor.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/Core/User_File/motor.h" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/motor.h" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/vision.c" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/vision.c" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/Core/User_File/vision.h" beforeDir="false" afterPath="$PROJECT_DIR$/Core/User_File/vision.h" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Drivers/STM32F1xx_HAL_Driver/Inc/stm32f1xx_ll_tim.h" beforeDir="false" afterPath="$PROJECT_DIR$/Drivers/STM32F1xx_HAL_Driver/Inc/stm32f1xx_ll_tim.h" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/cmake-build-debug/CMakeFiles/4.3.1/CMakeDetermineCompilerABI_C.bin" beforeDir="false" afterPath="$PROJECT_DIR$/cmake-build-debug/CMakeFiles/4.3.1/CMakeDetermineCompilerABI_C.bin" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/cmake-build-debug/CMakeFiles/4.3.1/CMakeDetermineCompilerABI_CXX.bin" beforeDir="false" afterPath="$PROJECT_DIR$/cmake-build-debug/CMakeFiles/4.3.1/CMakeDetermineCompilerABI_CXX.bin" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/cmake-build-debug/CMakeFiles/CMakeConfigureLog.yaml" beforeDir="false" afterPath="$PROJECT_DIR$/cmake-build-debug/CMakeFiles/CMakeConfigureLog.yaml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/tests/line_host_test.c" beforeDir="false" afterPath="$PROJECT_DIR$/tests/line_host_test.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/vision_host_test.c" beforeDir="false" afterPath="$PROJECT_DIR$/tests/vision_host_test.c" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -161,9 +153,9 @@
         <option name="CLION.COMPOUND.BUILD" enabled="true" />
       </method>
     </configuration>
-    <configuration default="true" type="CLionExternalRunConfiguration" factoryName="Application" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false" EMULATE_TERMINAL="false" PASS_PARENT_ENVS_2="true">
+    <configuration name="C-rc-main.elf" type="CMakeRunConfiguration" factoryName="Application" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false" EMULATE_TERMINAL="false" PASS_PARENT_ENVS_2="true" PROJECT_NAME="C-rc-main" TARGET_NAME="C-rc-main.elf" CONFIG_NAME="Debug" RUN_TARGET_PROJECT_NAME="C-rc-main" RUN_TARGET_NAME="C-rc-main.elf">
       <method v="2">
-        <option name="CLION.EXTERNAL.BUILD" enabled="true" />
+        <option name="com.jetbrains.cidr.execution.CidrBuildBeforeRunTaskProvider$BuildBeforeRunTask" enabled="true" />
       </method>
     </configuration>
     <configuration name="C-rc-main.elf" type="CMakeRunConfiguration" factoryName="Application" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false" EMULATE_TERMINAL="false" PASS_PARENT_ENVS_2="true" PROJECT_NAME="C-rc-main" TARGET_NAME="C-rc-main.elf" CONFIG_NAME="Debug" RUN_TARGET_PROJECT_NAME="C-rc-main" RUN_TARGET_NAME="C-rc-main.elf">
@@ -171,7 +163,7 @@
         <option name="com.jetbrains.cidr.execution.CidrBuildBeforeRunTaskProvider$BuildBeforeRunTask" enabled="true" />
       </method>
     </configuration>
-    <configuration name="C-rc-main.elf" type="CMakeRunConfiguration" factoryName="Application" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false" EMULATE_TERMINAL="false" PASS_PARENT_ENVS_2="true" PROJECT_NAME="C-rc-main" TARGET_NAME="C-rc-main.elf" CONFIG_NAME="Debug" RUN_TARGET_PROJECT_NAME="C-rc-main" RUN_TARGET_NAME="C-rc-main.elf">
+    <configuration default="true" type="CMakeRunConfiguration" factoryName="Application" REDIRECT_INPUT="false" ELEVATE="false" USE_EXTERNAL_CONSOLE="false" EMULATE_TERMINAL="false" PASS_PARENT_ENVS_2="true">
       <method v="2">
         <option name="com.jetbrains.cidr.execution.CidrBuildBeforeRunTaskProvider$BuildBeforeRunTask" enabled="true" />
       </method>

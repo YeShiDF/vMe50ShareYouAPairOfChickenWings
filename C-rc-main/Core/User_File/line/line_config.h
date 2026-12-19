@@ -51,6 +51,14 @@ typedef struct {
     int8_t   fieldSide;             /* +1：红方/建筑区在左；-1：蓝方/建筑区在右（镜像） */
     uint8_t  routeFallback;         /* 视觉一直不给路线时兜底：0=停车，1/2/3=指定路线 */
     uint16_t routeWaitMs;           /* 起步等待号码牌识别的最长时间 */
+
+    /* 起始格离巡线起点有距离时：看到线之前先直线前进一段找线。
+     * FULL 在 WAIT_ROUTE 拿到路线后生效；FOLLOW/CORNER 模式首次启动也生效。
+     * 一旦探头看到线（去抖后非 Lost）立即交还巡线，不会走满全程。 */
+    int8_t   startAdvanceSpeed;     /* 起步直行速度 %；<=0=关闭，直接按原逻辑巡线 */
+    int32_t  startAdvanceCounts;    /* 直行最大里程（四轮里程和）；<=0 改用 startAdvanceMs */
+    uint16_t startAdvanceMs;        /* 直行最长时间（counts<=0 时用；找到线会提前结束） */
+    uint16_t startAdvanceTimeoutMs; /* 直行硬超时，应大于 startAdvanceMs/预计耗时 */
     uint16_t startTimeoutMs;        /* 起步到第一个岔道的最长时间 */
     uint16_t routeTimeoutMs;        /* 选中路线后到绕圈入口的最长时间 */
     uint8_t  routeAutoCorner;       /* 1=路线中检测到 Branch_L/R 自动原地转；0=只靠 PD */

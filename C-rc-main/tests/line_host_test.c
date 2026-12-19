@@ -572,7 +572,7 @@ static void test_mission_route2_straight_and_faults(void)
     (void)simTick(&s);
     (void)simTick(&s);              /* CORNER_PIVOT, dir=+1 */
     s.obs = obsOf(Branch_L, 4);
-    for (int i = 0; i < 100; i++) {
+    for (int i = 0; i < 250; i++) {
         it = simTick(&s);
         if (s.m.state == LINE_STATE_FAULT) break;
     }
@@ -789,7 +789,7 @@ static void test_debug_modes(void)
     now = 0;
     obs = obsOf(Branch_L, 4);
     (void)debugTick(&d, &obs, &now, 0, VISION_LIGHT_NONE, 0, LINE_MOTION_IDLE);
-    for (int i = 0; i < 100; i++) {
+    for (int i = 0; i < 250; i++) {
         it = debugTick(&d, &obs, &now, 0, VISION_LIGHT_NONE, 0, LINE_MOTION_IDLE);
         if (d.stopped != 0u) break;
     }
@@ -984,6 +984,124 @@ static void test_mission_green_age_window(void)
     }
 }
 
+/* 起始格离线：WAIT_ROUTE 拿到路线后先直行找线，看到线转 TO_FORK/FOLLOW；
+ * 直行到上界仍全白 -> FAULT(START_ADVANCE)；已在线或关闭时保持原路径。 */
+static void test_mission_start_advance(void)
+{
+    line_cfg_t saved = g_lineCfg;
+    sim_t s;
+    line_intent_t it;
+
+    simInit(&s);
+    s.obs = obsOf(Lost, 0);
+    s.route = 0;
+    it = simTick(&s);
+    CHECK_EQ(s.m.state, LINE_STATE_WAIT_ROUTE);
+    CHECK_EQ(it.kind, LINE_INTENT_HOLD);
+
+    s.route = 1;
+    it = simTick(&s);
+    CHECK_EQ(s.m.state, LINE_STATE_START_ADVANCE);
+    CHECK_EQ(it.kind, LINE_INTENT_FORWARD);
+    CHECK_EQ(it.speed, g_lineCfg.startAdvanceSpeed);
+    CHECK_EQ(it.counts, (g_lineCfg.startAdvanceCounts > 0) ? g_lineCfg.startAdvanceCounts : 0);
+    CHECK_EQ(it.durationMs, (g_lineCfg.startAdvanceCounts > 0) ? 0 : g_lineCfg.startAdvanceMs);
+    CHECK_EQ(it.timeoutMs, g_lineCfg.startAdvanceTimeoutMs);
+
+    s.motion = LINE_MOTION_RUNNING;
+    it = simTick(&s);
+    CHECK_EQ(s.m.state, LINE_STATE_START_ADVANCE);
+    CHECK_EQ(it.kind, LINE_INTENT_FORWARD);
+
+    /* 探头看到线：立刻转 TO_FORK + FOLLOW，不等 Cross */
+    s.obs = obsOf(Center, 0);
+    it = simTick(&s);
+    CHECK_EQ(s.m.state, LINE_STATE_TO_FORK);
+    CHECK_EQ(it.kind, LINE_INTENT_FOLLOW);
+    CHECK_EQ(it.allowSearch, 1u);
+
+    /* 已经在线上起步：不经过 START_ADVANCE */
+    simInit(&s);
+    s.obs = obsOf(Center, 0);
+    s.route = 1;
+    it = simTick(&s);
+    CHECK_EQ(s.m.state, LINE_STATE_TO_FORK);
+    CHECK_EQ(it.kind, LINE_INTENT_FOLLOW);
+
+    /* 直行到上界仍全白：FAULT(START_ADVANCE) */
+    simInit(&s);
+    s.obs = obsOf(Lost, 0);
+    s.route = 1;
+    (void)simTick(&s);
+    CHECK_EQ(s.m.state, LINE_STATE_START_ADVANCE);
+    s.motion = LINE_MOTION_DONE;
+    it = simTick(&s);
+    CHECK_EQ(s.m.state, LINE_STATE_FAULT);
+    CHECK_EQ(s.m.faultCode, LINE_FAULT_START_ADVANCE);
+    CHECK_EQ(s.m.faultOrigin, LINE_STATE_START_ADVANCE);
+    CHECK_EQ(it.kind, LINE_INTENT_HOLD);
+
+    /* 关闭起步直行（speed<=0）：保持旧的直接巡线行为 */
+    g_lineCfg.startAdvanceSpeed = 0;
+    simInit(&s);
+    s.obs = obsOf(Lost, 0);
+    s.route = 1;
+    it = simTick(&s);
+    CHECK_EQ(s.m.state, LINE_STATE_TO_FORK);
+    CHECK_EQ(it.kind, LINE_INTENT_FOLLOW);
+
+    g_lineCfg = saved;
+}
+
+/* 调试模式 FOLLOW 同样支持起始格直行找线；找到线后恢复原来的 PD/SEARCH 行为 */
+static void test_debug_start_advance(void)
+{
+    line_cfg_t saved = g_lineCfg;
+    line_debug_t d;
+    line_intent_t it;
+    line_obs_t obs;
+    uint32_t now;
+
+    g_lineCfg.debugMode = LINE_DBG_FOLLOW;
+    lineDebugReset(&d);
+    now = 0;
+    obs = obsOf(Lost, 0);
+    it = debugTick(&d, &obs, &now, 0, VISION_LIGHT_NONE, 0, LINE_MOTION_IDLE);
+    CHECK_EQ(it.kind, LINE_INTENT_FORWARD);
+    CHECK_EQ(it.speed, g_lineCfg.startAdvanceSpeed);
+    CHECK_EQ(it.durationMs, (g_lineCfg.startAdvanceCounts > 0) ? 0 : g_lineCfg.startAdvanceMs);
+    CHECK_EQ(it.timeoutMs, g_lineCfg.startAdvanceTimeoutMs);
+    CHECK_EQ(d.stopped, 0u);
+    CHECK_EQ(d.lineSeen, 0u);
+
+    it = debugTick(&d, &obs, &now, 0, VISION_LIGHT_NONE, 0, LINE_MOTION_RUNNING);
+    CHECK_EQ(it.kind, LINE_INTENT_FORWARD);
+    CHECK_EQ(d.lineSeen, 0u);
+
+    obs = obsOf(Center, 0);
+    it = debugTick(&d, &obs, &now, 0, VISION_LIGHT_NONE, 0, LINE_MOTION_RUNNING);
+    CHECK_EQ(it.kind, LINE_INTENT_FOLLOW);
+    CHECK_EQ(d.lineSeen, 1u);
+
+    /* 找到线后再次丢线走正常 SEARCH（intent 仍是 FOLLOW），不再直行找线 */
+    obs = obsOf(Lost, 0);
+    it = debugTick(&d, &obs, &now, 0, VISION_LIGHT_NONE, 0, LINE_MOTION_IDLE);
+    CHECK_EQ(it.kind, LINE_INTENT_FOLLOW);
+
+    /* 起始格一直看不到线：motion DONE -> START_ADVANCE 故障停车 */
+    g_lineCfg.debugMode = LINE_DBG_FOLLOW;
+    lineDebugReset(&d);
+    now = 0;
+    obs = obsOf(Lost, 0);
+    (void)debugTick(&d, &obs, &now, 0, VISION_LIGHT_NONE, 0, LINE_MOTION_IDLE);
+    it = debugTick(&d, &obs, &now, 0, VISION_LIGHT_NONE, 0, LINE_MOTION_DONE);
+    CHECK_EQ(it.kind, LINE_INTENT_HOLD);
+    CHECK_EQ(d.stopped, 1u);
+    CHECK_EQ(d.faultCode, LINE_FAULT_START_ADVANCE);
+
+    g_lineCfg = saved;
+}
+
 int main(void)
 {
     test_classify_and_error();
@@ -994,8 +1112,10 @@ int main(void)
     test_mission_route2_straight_and_faults();
     test_mission_tunnel_wait_timeout();
     test_mission_green_age_window();
+    test_mission_start_advance();
     test_3ch_classify_and_error();
     test_debug_modes();
+    test_debug_start_advance();
 
     printf("%s: %d checks, %d failed\n", g_fail ? "FAILED" : "PASS", g_checks, g_fail);
     return g_fail ? 1 : 0;

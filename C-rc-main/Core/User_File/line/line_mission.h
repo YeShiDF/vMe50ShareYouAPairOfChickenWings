@@ -8,6 +8,7 @@
 
 typedef enum {
     LINE_STATE_WAIT_ROUTE = 0,   /* 原地等视觉锁存 1/2/3 */
+    LINE_STATE_START_ADVANCE,    /* 起始格离线：直线前进找线，看到线立刻转 TO_FORK */
     LINE_STATE_TO_FORK,          /* 起步直行到第一个 Cross 岔道 */
     LINE_STATE_FORK_CHOOSE,      /* 按路线选择直行或原地转 */
     LINE_STATE_ROUTE_FOLLOW,     /* 在选中路线内循迹，拐角自动原地转 */
@@ -33,6 +34,7 @@ typedef enum {
     LINE_FAULT_MOTION,
     LINE_FAULT_SEGMENT2_TIMEOUT,
     LINE_FAULT_CONTROL_LOST,
+    LINE_FAULT_START_ADVANCE,    /* 起始格直行找线到达上限仍未见线 */
 } line_fault_t;
 
 typedef struct {

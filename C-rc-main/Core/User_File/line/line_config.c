@@ -22,17 +22,19 @@
  *    号码牌路线和灯色滤波，所以要等新一局号码牌重新确认（约 3 帧）。
  *    2~5 号调试模式完全不依赖视觉模块；6 号 TUNNEL 需要真实或模拟视觉。
  * 2. 视觉没接/最后测时：在调试器里改 vision.c 的 g_visionCfg（RAM 变量）：
+ *      - 当前默认：simEnable=1（真实串口关闭）、simId=1（红方岔道左转）、
+ *        simLight=2（恒绿）；模拟模式绿灯 age 恒 0，FULL 也能过隧道。
  *      - simEnable=1：忽略串口，每 10ms 用 simId/simLight 造一帧模拟数据；
+ *        模拟的 simId/simLight 互相独立（真实帧 ID!=0 时灯色仍不可信）。
  *        改 simId=1/2/3 约 30ms 后 g_lineDbg.route 锁存（可测 FULL 岔道）；
- *        改 simId=0 + simLight=1/2/0/3 测红/绿/黄/未知灯（可测 TUNNEL 等灯）；
- *        规则同真实帧：ID!=0 时灯色不可信（视为未知），先 simId=0 再看灯。
- *      - simEnable=0：正常解析 USART2（PA2/PA3，115200）的 6 字节帧。
+ *        改 simLight=1/2/0/3 测红/绿/黄/未知灯（可测 TUNNEL 等灯）；
+ *        simId=1 在 fieldSide=+1（红方）时走左边，simId=3 走右边。
+ *      - simEnable=0：正常解析 USART2（PA2/PA3，115200）的 6 字节帧；
+ *        最后测真实视觉模块时只改这一项。
  *      - 实测视觉先看 g_lineDbg：visionOnline/visionFrames（在涨）、
  *        visionBadFrames（不应大量涨）、visionRawId/visionRawLight（模块原值）、
  *        route/visionRouteCand/visionRouteCandFrames（确认过程）、
  *        light（过滤后的稳定灯）/visionGreenAgeMs（本轮绿灯年龄）。
- *   视觉规则参数在 g_visionCfg（routeConfirmFrames/routeMissFrames/
- *   greenOnFrames/greenOffFrames/frameTimeoutMs），默认值已按规则书设好。
  * 3. 速度/转向都是 -100..100 的百分比，由 chassis.c 统一合成四轮。
  * 3. 带 TUNE 的字段与场地/机械强相关，必须实车测量后再定稿：
  *      - fieldSide：红方（建筑区在左）填 +1，蓝方镜像填 -1
@@ -48,25 +50,33 @@ line_cfg_t g_lineCfg = {
     .sensorActiveLow   = 0,
     .confirmFrames     = 2,
 
-    /* ---------------- 巡线控制 ---------------- */
-    .baseSpeed         = 38,
-    .minSpeed          = 22,
-    .maxSpeed          = 50,
-    .kp                = 7,
-    .kd                = 2,
+    /* ---------------- 巡线控制（2026-12-19 按 d=30/W=25 仿真重调，实车继续微调） ---------------- */
+    .baseSpeed         = 25,     /* 先低速：试验起点，稳定后再加 */
+    .minSpeed          = 18,
+    .maxSpeed          = 35,
+    .kp                = 4,
+    .kd                = 24,     /* 误差档位很粗(0/±1/±3)，需要大 kd 补阻尼；实车抖再减 */
     .speedDropPerErr   = 3,
     .rotateMax         = 55,
     .searchSpeed       = 22,
     .searchDefaultDir  = 1,
-    .gapTimeoutMs      = 220,    /* 第二段虚线间隙：最多直行 220ms 等下一段线 */
+    .gapTimeoutMs      = 220,    /* 第二段虚线间隙：最多直行 220ms 等下一段线（降速后需加大） */
     .searchTimeoutMs   = 500,
     .pivotSpeed        = 26,
-    .pivotTimeoutMs    = 700,
+    .pivotTimeoutMs    = 2000,   /* 实测 26% 转 1400ms≈180°，90°≈700ms；超时留足余量 */
 
     /* ---------------- 场地与任务流程 ---------------- */
     .fieldSide         = 1,
     .routeFallback     = 0,
     .routeWaitMs       = 5000,
+
+    /* 起始格离线：先低速直行找线，探头确认看到线后立刻交给 PD。
+     * 用户目测探头到线起点约 300mm；28% 时 1500ms 上限足够，看到线会提前切巡线。
+     * 如果实测距离更短/更长，只改 startAdvanceMs（或 startAdvanceSpeed）。 */
+    .startAdvanceSpeed  = 28,
+    .startAdvanceCounts = 0,      /* 0=按 startAdvanceMs 计时；也可填实测里程 */
+    .startAdvanceMs     = 1500,
+    .startAdvanceTimeoutMs = 1800,
     .startTimeoutMs    = 5000,
     .routeTimeoutMs    = 12000,
     .routeAutoCorner   = 1,
@@ -96,9 +106,9 @@ line_cfg_t g_lineCfg = {
     .segment2TimeoutMs = 6000,
 
     /* ---------------- 调试模式 ---------------- */
-    .debugMode          = LINE_DBG_FULL,  /* <-- 单测某功能时只改这一项 */
-    .debugTurnDir       = 1,              /* +1 原地左转；-1 右转 */
-    .debugTurnMs        = 800,            /* 原地转测试持续时间 */
+    .debugMode          = LINE_DBG_FOLLOW, /* 当前测试：起始格直行找线(约300mm) -> 简单巡线(新PD) */
+    .debugTurnDir       = 1,               /* +1=左转；符号已修正，实车已确认左旋 */
+    .debugTurnMs        = 700,             /* 实测 1400ms≈180°，90°≈700ms（备用标定） */
     .debugForwardSpeed  = 30,             /* 直行测试速度 % */
     .debugForwardCounts = 0,              /* 0=按 debugForwardMs 计时；实测后可填目标里程 */
     .debugForwardMs     = 1500,

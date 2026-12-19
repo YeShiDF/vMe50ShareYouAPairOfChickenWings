@@ -71,11 +71,34 @@ static void intentForward(line_intent_t *it, int8_t speed, int32_t counts,
     it->timeoutMs = timeoutMs;
 }
 
+/* 起始格离线：直线前进找线意图；找到线由调用方立刻切 FOLLOW。
+ * 速度<=0 视为关闭；否则 counts>0 按里程，否则按 startAdvanceMs 计时。 */
+static void intentStartAdvance(line_intent_t *it)
+{
+    int32_t counts = (g_lineCfg.startAdvanceCounts > 0) ? g_lineCfg.startAdvanceCounts : 0;
+    uint16_t duration = (counts > 0) ? 0u : g_lineCfg.startAdvanceMs;
+    intentForward(it, g_lineCfg.startAdvanceSpeed, counts, duration,
+                  g_lineCfg.startAdvanceTimeoutMs);
+}
+
 static void enterState(line_mission_t *m, line_state_t next, const line_inputs_t *in)
 {
     m->state = next;
     m->stateSinceMs = in->nowMs;
     m->stateTravel = in->travel;
+}
+
+/* 拿到路线后离开 WAIT_ROUTE：起始格若看不到线（Lost）先直行找线，否则直接巡线。
+ * 探头已经在线（去抖后非 Lost）或关闭起步直行时，和原来一样直接进 TO_FORK。 */
+static void departForRoute(line_mission_t *m, const line_inputs_t *in, line_intent_t *intent)
+{
+    if ((g_lineCfg.startAdvanceSpeed > 0) && (in->obs->kind == Lost)) {
+        enterState(m, LINE_STATE_START_ADVANCE, in);
+        intentStartAdvance(intent);
+        return;
+    }
+    enterState(m, LINE_STATE_TO_FORK, in);
+    intentFollow(intent, 1u);
 }
 
 static uint32_t elapsedMs(const line_mission_t *m, const line_inputs_t *in)
@@ -214,19 +237,33 @@ void lineMissionStep(line_mission_t *m, const line_inputs_t *in, line_intent_t *
     case LINE_STATE_WAIT_ROUTE:
         if ((in->route >= 1u) && (in->route <= 3u)) {
             m->route = in->route;
-            enterState(m, LINE_STATE_TO_FORK, in);
-            intentFollow(intent, 1u);
+            departForRoute(m, in, intent);
             return;
         }
         if (elapsedMs(m, in) >= g_lineCfg.routeWaitMs) {
             if ((g_lineCfg.routeFallback >= 1u) && (g_lineCfg.routeFallback <= 3u)) {
                 m->route = g_lineCfg.routeFallback;
-                enterState(m, LINE_STATE_TO_FORK, in);
-                intentFollow(intent, 1u);
+                departForRoute(m, in, intent);
             } else {
                 missionFault(m, LINE_FAULT_WAIT_ROUTE, in, intent);
             }
         }
+        return;
+
+    case LINE_STATE_START_ADVANCE:
+        /* 已看到线（Center/Guide/Branch/Cross 任意确认图案）：立刻交还巡线。
+         * 不需要等 Cross；到岔道前的路交给 TO_FORK + FOLLOW。 */
+        if (obs->kind != Lost) {
+            enterState(m, LINE_STATE_TO_FORK, in);
+            intentFollow(intent, 1u);
+            return;
+        }
+        if (in->motion == LINE_MOTION_DONE) {
+            /* 直行了 startAdvanceMs/Counts 仍全白：起步找线失败，停车不盲跑 */
+            missionFault(m, LINE_FAULT_START_ADVANCE, in, intent);
+            return;
+        }
+        intentStartAdvance(intent);
         return;
 
     case LINE_STATE_TO_FORK:

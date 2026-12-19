@@ -59,25 +59,31 @@ static int limitAbs(int n,int *target) {
  * 只在遥控模式的纯直行（有前进、无旋转、无横移）时更新，其它情况迅速回零。 */
 #define STRAIGHT_TRIM_MAX   40.0f   /* 最多修正 ±40 rpm（约满速的 13%） */
 #define STRAIGHT_TRIM_KI    0.05f   /* 每次 chassisUpdate(5Hz) 的积分系数 */
+#define STRAIGHT_TRIM_KP    0.25f   /* 即时阻尼：转速差的 25% 立刻折成差速修正，
+                                     * 不必等积分慢慢攒，压掉"先左转再右转"的摆动 */
 
-static float s_straightTrim = 0.0f;
+static float s_straightTrim = 0.0f;   /* 积分项（消除稳态差） */
+static float s_trimOut      = 0.0f;   /* 本次实际施加的纠偏量 = 积分 + 即时阻尼 */
 
 static void straightTrimUpdate(void)
 {
     /* 只在有一定前进速度（>20%）的纯直行里学习纠偏量；
      * 小摇杆量时不学（否则会把纠偏学歪，轻推时又去压小目标）。
      * front 符号已按车头方向翻转，正反向都可学（原先前向才能学）。 */
-    if (cmdGetMode() == CMD_MODE_REMOTE && abs(frontSpeed) > 20 &&
+    if (cmdGetMode() == CMD_MODE_REMOTE && abs(frontSpeed) >= 3 &&
         leftSpeed == 0 && antiClkwiseSpeed == 0) {
         float l = (fabsf(g_motor[leftFront].rpm) + fabsf(g_motor[leftBack].rpm)) * 0.5f;
         float r = (fabsf(g_motor[rightFront].rpm) + fabsf(g_motor[rightBack].rpm)) * 0.5f;
+        float d = l - r;
 
-        s_straightTrim += STRAIGHT_TRIM_KI * (l - r);
+        s_straightTrim += STRAIGHT_TRIM_KI * d;
         if (s_straightTrim >  STRAIGHT_TRIM_MAX) s_straightTrim =  STRAIGHT_TRIM_MAX;
         if (s_straightTrim < -STRAIGHT_TRIM_MAX) s_straightTrim = -STRAIGHT_TRIM_MAX;
+        s_trimOut = s_straightTrim + STRAIGHT_TRIM_KP * d;   /* 比例阻尼 + 积分 */
     } else {
         s_straightTrim *= 0.7f;            /* 非直行：快速回零 */
         if (fabsf(s_straightTrim) < 0.1f) s_straightTrim = 0.0f;
+        s_trimOut = s_straightTrim;
     }
 }
 
@@ -91,8 +97,10 @@ static void chassisUpdate(void) {
 
     for (int i = 0; i < 4; i++) {
         int spd = frontSpeed
-        /* 旋转项：左侧往前、右侧往后。按实际轮位判断，不能按奇偶。 */
-        + ((i==leftFront || i == leftBack) ? antiClkwiseSpeed : -antiClkwiseSpeed)
+        /* 旋转项：逆时针(左转)=左侧轮后退、右侧轮前进。
+         * 2026-12-19 实车 TURN(+1) 与遥控左旋均实测为右转，确认原符号反了；
+         * 这里整体取反后 antiClkwiseSpeed>0 才真正是逆时针/左转。 */
+        + ((i==leftFront || i == leftBack) ? -antiClkwiseSpeed : antiClkwiseSpeed)
         /* 横移项：麦轮 X 型，右前和左后同向、左前和右后同向 */
         + ((i==rightFront || i == leftBack)?leftSpeed:-leftSpeed);
         limitAbs(100,&spd);
@@ -101,7 +109,7 @@ static void chassisUpdate(void) {
         if (cmdGetMode() == CMD_MODE_REMOTE && frontSpeed != 0) {
             /* 直行纠偏：纠偏量最多占目标的 25%。
              * 方向跟着 frontSpeed 符号走（前进/后退都要纠，原来是写死前进）。 */
-            float t   = s_straightTrim;
+            float t   = s_trimOut;
             float lim = fabsf(rpm) * 0.25f;
             if (t >  lim) t =  lim;
             if (t < -lim) t = -lim;

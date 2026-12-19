@@ -72,6 +72,35 @@ static uint8_t pivotDone(const line_obs_t *obs)
     return 0u;
 }
 
+/* 起始格离线：FOLLOW/CORNER 第一次看到线之前先直线前进找线。
+ * 返回 1 表示本拍仍处于“直行找线”（it 已填 FORWARD）；返回 0 表示可以按原模式继续。
+ * 看到线会立即切回模式原有逻辑；直行到上界仍全白则 START_ADVANCE 故障停车。 */
+static uint8_t debugAcquireLine(line_debug_t *d, const line_inputs_t *in, line_intent_t *it)
+{
+    if (d->lineSeen != 0u) {
+        return 0u;
+    }
+    if (g_lineCfg.startAdvanceSpeed <= 0) {
+        d->lineSeen = 1u;            /* 关闭起步直行：保持旧行为 */
+        return 0u;
+    }
+    if (in->obs->kind != Lost) {
+        d->lineSeen = 1u;            /* 已经在线上：直接进入巡线/直角逻辑 */
+        return 0u;
+    }
+    if (in->motion == LINE_MOTION_DONE) {
+        d->stopped = 1u;
+        d->faultCode = LINE_FAULT_START_ADVANCE;
+        return 1u;
+    }
+
+    int32_t counts = (g_lineCfg.startAdvanceCounts > 0) ? g_lineCfg.startAdvanceCounts : 0;
+    uint16_t duration = (counts > 0) ? 0u : g_lineCfg.startAdvanceMs;
+    intentForward(it, g_lineCfg.startAdvanceSpeed, counts, duration,
+                  g_lineCfg.startAdvanceTimeoutMs);
+    return 1u;
+}
+
 line_debug_mode_t lineDebugCurrentMode(void)
 {
     uint8_t m = (uint8_t)g_lineCfg.debugMode;
@@ -90,6 +119,7 @@ void lineDebugReset(line_debug_t *d)
     d->faultCode = LINE_FAULT_NONE;
     d->stopped = 0u;
     d->started = 0u;
+    d->lineSeen = 0u;
     d->cornerPivot = 0u;
     d->pivotDir = 0;
     d->pivotSinceMs = 0u;
@@ -142,7 +172,10 @@ void lineDebugStep(line_debug_t *d, const line_inputs_t *in, line_intent_t *it)
         return;
 
     case LINE_DBG_FOLLOW:
-        /* 简单巡线：纯 PD，不关心 Branch/Cross，也不等视觉 */
+        /* 简单巡线：先在起始格直行找线（如离线），看到线后纯 PD，不管 Branch/Cross */
+        if (debugAcquireLine(d, in, it) != 0u) {
+            return;
+        }
         intentFollow(it);
         return;
 
@@ -159,6 +192,10 @@ void lineDebugStep(line_debug_t *d, const line_inputs_t *in, line_intent_t *it)
                 return;
             }
             intentPivot(it, d->pivotDir);
+            return;
+        }
+
+        if (debugAcquireLine(d, in, it) != 0u) {
             return;
         }
 
